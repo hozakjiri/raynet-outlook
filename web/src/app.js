@@ -33,10 +33,14 @@ Office.onReady((info) => {
   });
 
   $("vBc").addEventListener("submit", submitBusinessCase);
+  $("bcDupCreate").addEventListener("click", () => submitBusinessCase({}, true));
+  $("bcName").addEventListener("input", () => ($("bcDup").hidden = true));
   $("vAttach").addEventListener("submit", submitAttach);
   $("vTask").addEventListener("submit", submitTask);
   $("vMeeting").addEventListener("submit", submitMeeting);
   $("vLog").addEventListener("submit", submitLog);
+  $("lOnSend").addEventListener("change", syncOnSend);
+  for (const id of ["lBc", "company", "personPick", "createPerson"]) $(id).addEventListener("change", () => $("lOnSend").checked && syncOnSend());
   $("aRefresh").addEventListener("click", loadAgenda);
   document.querySelectorAll('input[name="aRange"]').forEach((r) => r.addEventListener("change", loadAgenda));
   document.querySelectorAll('input[name="mKind"]').forEach((r) => r.addEventListener("change", onKindChange));
@@ -61,6 +65,7 @@ function showSettings(canCancel) {
   $("sRating").value = s.rating || "B";
   $("sState").value = s.state || "A_POTENTIAL";
   $("sRole").value = s.role || "A_SUBSCRIBER";
+  $("sAutoLog").checked = !!s.autoLogSent;
   $("btnCancelSettings").hidden = !canCancel;
   $("title").textContent = "Nastavení";
   for (const id of ["loading", "main", "done"]) $(id).hidden = true;
@@ -78,6 +83,7 @@ async function onSaveSettings(ev) {
     rating: $("sRating").value,
     state: $("sState").value,
     role: $("sRole").value,
+    autoLogSent: $("sAutoLog").checked,
   };
   if (!s.token && !(s.instance && s.user && s.key))
     return RN.status("Vložte API token, nebo vyplňte instanci, e-mail a API klíč.", "error");
@@ -113,21 +119,61 @@ async function onSaveSettings(ev) {
 
 // ============================== INIT ==============================
 
+let initGen = 0; // ochrana proti souběhu při rychlém přepínání e-mailů
+
 async function init() {
+  const gen = ++initGen;
   loading("Načítám položku a Raynet…");
   S.info = await RN.readItem();
-  S.config = await RN.api("GET", "/config");
+  // Konfiguraci (fáze, vlastník) stačí načíst jednou; dohledání kontaktu běží souběžně s ní
+  const firstEmail = S.info.external[0]?.email || "";
+  const lookupP = firstEmail ? fetchLookup(firstEmail) : null;
+  if (!S.config) S.config = await RN.api("GET", "/config");
   if (!RN.settings.instance && S.config.instance) RN.settings.instance = S.config.instance;
+  if (gen !== initGen) return;
 
   fillPhaseSelects();
   buildWho();
   buildTabs();
   prefillViews();
+  resetApptLink();
   if (S.info.mode === "appointment") await loadApptLink();
+  if (S.info.mode === "compose") await loadOnSendState();
 
-  await loadContext($("who").value);
+  await loadContext($("who").value, lookupP);
+  if (gen !== initGen) return;
   $("loading").hidden = true;
   showMain();
+  registerItemChanged();
+}
+
+// Připnutý panel: při výběru jiného e-mailu / schůzky načíst vše znovu
+let itemChangedRegistered = false;
+function registerItemChanged() {
+  if (itemChangedRegistered || !Office.context.mailbox.addHandlerAsync) return;
+  itemChangedRegistered = true;
+  Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, () => {
+    S.agendaLoaded = false;
+    if (!Office.context.mailbox.item) {
+      initGen++;
+      for (const id of ["main", "done", "settings"]) $(id).hidden = true;
+      $("loading").hidden = true;
+      RN.status("Vyberte e-mail nebo schůzku.", "info");
+      return;
+    }
+    init().catch(fail);
+  });
+}
+
+function resetApptLink() {
+  S.apptLinkId = null;
+  $("mLinked").hidden = true;
+  $("mSubmit").textContent = "Uložit do Raynetu";
+}
+
+function fetchLookup(email) {
+  const who = S.info.external.find((p) => p.email === email);
+  return RN.api("GET", `/lookup?email=${encodeURIComponent(email)}&name=${encodeURIComponent(who?.name || "")}`);
 }
 
 function loading(text) {
@@ -179,6 +225,16 @@ function switchTab(id) {
 
 function prefillViews() {
   const i = S.info;
+  // Mobil: bez vytváření schůzky v kalendáři a bez exportu .eml
+  if (RN.isMobile()) {
+    document.body.classList.add("mobile");
+    $("mOutlookWrap").hidden = true;
+    $("mOutlook").checked = false;
+    for (const id of ["bcEml", "atEml"]) {
+      $(id).checked = false;
+      $(id).closest("label").hidden = true;
+    }
+  }
   const subj = RN.cleanSubject(i.subject);
   const mailText = RN.mailHeader(i) + "\n\n" + RN.trimBody(i.body);
 
@@ -223,11 +279,11 @@ async function loadApptLink() {
 
 // ============================== KONTEXT: FIRMA / OSOBA / OP ==============================
 
-async function loadContext(email) {
+async function loadContext(email, lookupPromise) {
   RN.status("");
   const who = S.info.external.find((p) => p.email === email);
   S.lookup = email
-    ? await RN.api("GET", `/lookup?email=${encodeURIComponent(email)}&name=${encodeURIComponent(who?.name || "")}`)
+    ? await (lookupPromise && email === S.info.external[0]?.email ? lookupPromise : fetchLookup(email))
     : { person: null, companies: [], suggestions: [], personCandidates: [], domain: "", freemail: true, email: "" };
   const lk = S.lookup;
   fillCompanies(lk.companies, true, lk.suggestions || []);
@@ -517,9 +573,65 @@ const mailFields = () => ({
   emailDate: RN.toRaynet(S.info.date),
 });
 
-function submitBusinessCase(ev) {
-  ev.preventDefault();
-  run(ev.target, async () => {
+/** Podobnost názvů OP (0–1): shoda významných slov bez diakritiky. */
+function bcSimilarity(a, b) {
+  const STOP = new Set(["poptavka", "nabidka", "dotaz", "objednavka", "pro", "the", "and", "for", "request", "inquiry", "offer", "rfq"]);
+  const words = (s) =>
+    new Set(
+      String(s || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 3 && !STOP.has(w))
+        .map((w) => (w.length > 5 ? w.slice(0, 5) : w)), // hrubý kmen kvůli skloňování (dopravník × dopravníku)
+    );
+  const A = words(a), B = words(b);
+  if (!A.size || !B.size) return 0;
+  const common = [...A].filter((w) => B.has(w)).length;
+  return common / Math.min(A.size, B.size);
+}
+
+function findSimilarBusinessCases(name) {
+  return (S.client?.businessCases || []).filter((b) => bcSimilarity(name, b.name) >= 0.5);
+}
+
+function showDuplicateWarning(similar) {
+  const ul = $("bcDupList");
+  ul.innerHTML = "";
+  for (const b of similar) {
+    ul.append(
+      RN.el(
+        "li",
+        {},
+        RN.el("span", {}, `${b.code ? b.code + " · " : ""}${b.name}${b.phase ? " (" + b.phase + ")" : ""}`),
+        RN.el(
+          "button",
+          {
+            type: "button",
+            onclick: () => {
+              $("bcDup").hidden = true;
+              switchTab("vAttach");
+              $("atBc").value = String(b.id);
+            },
+          },
+          "Přidat e-mail k tomuto OP",
+        ),
+      ),
+    );
+  }
+  $("bcDup").hidden = false;
+  $("bcDup").scrollIntoView({ block: "nearest" });
+}
+
+function submitBusinessCase(ev, force = false) {
+  ev.preventDefault?.();
+  $("bcDup").hidden = true;
+  if (!force && $("company").value !== NEW) {
+    const similar = findSimilarBusinessCases($("bcName").value);
+    if (similar.length) return showDuplicateWarning(similar);
+  }
+  run($("vBc"), async () => {
     if (!$("bcName").value.trim()) throw new Error("Vyplňte předmět OP.");
     const warnings = [];
     const body = {
@@ -635,6 +747,46 @@ function submitMeeting(ev) {
   });
 }
 
+// ---- Zalogování při odeslání (custom property „raynetLog“ čte launchevent.js) ----
+async function loadOnSendState() {
+  let raw = await RN.getCustomProp("raynetLog");
+  if (raw && raw.includes('"skip"')) raw = null;
+  $("lOnSend").checked = !!raw;
+  renderOnSendState(raw ? "saved" : null);
+  $("lAutoInfo").textContent = RN.settings.autoLogSent
+    ? "Automatické logování známým zákazníkům je zapnuté (Nastavení ⚙) – i bez zaškrtnutí se e-mail uloží, pokud Raynet adresáta zná."
+    : "";
+}
+
+function renderOnSendState(state, err) {
+  const box = $("lOnSend").closest(".onsend");
+  box.classList.toggle("on", $("lOnSend").checked && state !== "error");
+  const company = $("company").selectedOptions[0];
+  $("lOnSendState").textContent =
+    state === "error"
+      ? "Nepodařilo se uložit: " + err
+      : $("lOnSend").checked
+        ? `✓ Po odeslání se zaloguje${company && company.value ? " k firmě " + company.text.replace(/^➕\s*/, "") : ""}${$("lBc").value ? " a OP " + $("lBc").selectedOptions[0].text : ""}.`
+        : "E-mail se uloží až ve chvíli odeslání, s konečným textem – k vybrané firmě, osobě a OP.";
+}
+
+async function syncOnSend() {
+  try {
+    if ($("lOnSend").checked) {
+      const payload = { ...ctxPayload(), businessCaseId: $("lBc").value || null };
+      if (!payload.companyId && !payload.newCompany && !payload.personId && !payload.newPerson && !payload.businessCaseId)
+        throw new Error("vyberte firmu, osobu nebo OP.");
+      await RN.setCustomProp("raynetLog", JSON.stringify(payload));
+    } else {
+      await RN.removeCustomProp("raynetLog");
+    }
+    renderOnSendState("saved");
+  } catch (e) {
+    $("lOnSend").checked = false;
+    renderOnSendState("error", e.message);
+  }
+}
+
 function submitLog(ev) {
   ev.preventDefault();
   run(ev.target, async () => {
@@ -646,7 +798,16 @@ function submitLog(ev) {
       emailBody: info.body.slice(0, 10000),
       emailDate: RN.toRaynet(new Date()),
     });
-    showDone("✓ E-mail zalogován do Raynetu", res, [], "Otevřít v Raynetu");
+    // už zalogováno → při odeslání znovu neukládat (ani automaticky)
+    const warnings = [];
+    try {
+      await RN.setCustomProp("raynetLog", JSON.stringify({ skip: true }));
+      $("lOnSend").checked = false;
+      renderOnSendState(null);
+    } catch {
+      warnings.push("Při odeslání se může e-mail zalogovat podruhé (nepodařilo se uložit značku).");
+    }
+    showDone("✓ E-mail zalogován do Raynetu", res, warnings, "Otevřít v Raynetu");
   });
 }
 
@@ -684,7 +845,7 @@ async function loadAgenda() {
             { class: "ag-body" },
             RN.el("div", {}, RN.el("span", { class: "badge type" }, a.typeLabel), " ", a.url ? RN.el("a", { href: a.url, target: "_blank", rel: "noopener" }, a.title) : a.title),
             RN.el("div", { class: "muted" }, [a.company?.name, a.businessCase?.name, a.place].filter(Boolean).join(" · ")),
-            start
+            start && !RN.isMobile()
               ? RN.el(
                   "button",
                   {

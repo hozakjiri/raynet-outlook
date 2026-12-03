@@ -5,7 +5,7 @@
            xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
            xsi:type="MailApp">
   <Id>{{ADDIN_ID}}</Id>
-  <Version>2.0.0.0</Version>
+  <Version>3.0.0.0</Version>
   <ProviderName>Technotrade spol. s r.o.</ProviderName>
   <DefaultLocale>cs-CZ</DefaultLocale>
   <DisplayName DefaultValue="Raynet pro Outlook"/>
@@ -22,7 +22,7 @@
   </Hosts>
   <Requirements>
     <Sets>
-      <Set Name="Mailbox" MinVersion="1.8"/>
+      <Set Name="Mailbox" MinVersion="1.5"/>
     </Sets>
   </Requirements>
   <FormSettings>
@@ -50,12 +50,18 @@
   <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides" xsi:type="VersionOverridesV1_0">
     <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides/1.1" xsi:type="VersionOverridesV1_1">
       <Requirements>
-        <bt:Sets DefaultMinVersion="1.8">
+        <bt:Sets DefaultMinVersion="1.5">
           <bt:Set Name="Mailbox"/>
         </bt:Sets>
       </Requirements>
       <Hosts>
         <Host xsi:type="MailHost">
+          <!-- Běhové prostředí pro událost při odeslání: HTML (web, nový Outlook) + čistý JS (klasický Outlook) -->
+          <Runtimes>
+            <Runtime resid="WebViewRuntime.Url">
+              <Override type="javascript" resid="JSRuntime.Url"/>
+            </Runtime>
+          </Runtimes>
           <DesktopFormFactor>
             <FunctionFile resid="Commands.Url"/>
             <ExtensionPoint xsi:type="MessageReadCommandSurface">
@@ -148,7 +154,39 @@
                 </Group>
               </OfficeTab>
             </ExtensionPoint>
+            <!-- Zalogování odeslaného e-mailu do Raynetu (odeslání se nikdy neblokuje) -->
+            <ExtensionPoint xsi:type="LaunchEvent">
+              <LaunchEvents>
+                <LaunchEvent Type="OnMessageSend" FunctionName="onMessageSendHandler" SendMode="SoftBlock"/>
+              </LaunchEvents>
+              <SourceLocation resid="WebViewRuntime.Url"/>
+            </ExtensionPoint>
           </DesktopFormFactor>
+          <MobileFormFactor>
+            <FunctionFile resid="Commands.Url"/>
+            <ExtensionPoint xsi:type="MobileMessageReadCommandSurface">
+              <Group id="rnMobileGroup">
+                <Label resid="Group.Label"/>
+                <Control xsi:type="MobileButton" id="rnBtnMobile">
+                  <Label resid="Button.Label"/>
+                  <Icon xsi:type="bt:MobileIconList">
+                    <bt:Image size="25" scale="1" resid="Icon.25x1"/>
+                    <bt:Image size="25" scale="2" resid="Icon.25x2"/>
+                    <bt:Image size="25" scale="3" resid="Icon.25x3"/>
+                    <bt:Image size="32" scale="1" resid="Icon.32x1"/>
+                    <bt:Image size="32" scale="2" resid="Icon.32x2"/>
+                    <bt:Image size="32" scale="3" resid="Icon.32x3"/>
+                    <bt:Image size="48" scale="1" resid="Icon.48x1"/>
+                    <bt:Image size="48" scale="2" resid="Icon.48x2"/>
+                    <bt:Image size="48" scale="3" resid="Icon.48x3"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <SourceLocation resid="Taskpane.Url"/>
+                  </Action>
+                </Control>
+              </Group>
+            </ExtensionPoint>
+          </MobileFormFactor>
         </Host>
       </Hosts>
       <Resources>
@@ -156,10 +194,21 @@
           <bt:Image id="Icon.16" DefaultValue="https://{{HOST}}/assets/icon-16.png"/>
           <bt:Image id="Icon.32" DefaultValue="https://{{HOST}}/assets/icon-32.png"/>
           <bt:Image id="Icon.80" DefaultValue="https://{{HOST}}/assets/icon-80.png"/>
+          <bt:Image id="Icon.25x1" DefaultValue="https://{{HOST}}/assets/icon-25.png"/>
+          <bt:Image id="Icon.25x2" DefaultValue="https://{{HOST}}/assets/icon-50.png"/>
+          <bt:Image id="Icon.25x3" DefaultValue="https://{{HOST}}/assets/icon-75.png"/>
+          <bt:Image id="Icon.32x1" DefaultValue="https://{{HOST}}/assets/icon-32.png"/>
+          <bt:Image id="Icon.32x2" DefaultValue="https://{{HOST}}/assets/icon-64.png"/>
+          <bt:Image id="Icon.32x3" DefaultValue="https://{{HOST}}/assets/icon-96.png"/>
+          <bt:Image id="Icon.48x1" DefaultValue="https://{{HOST}}/assets/icon-48.png"/>
+          <bt:Image id="Icon.48x2" DefaultValue="https://{{HOST}}/assets/icon-96.png"/>
+          <bt:Image id="Icon.48x3" DefaultValue="https://{{HOST}}/assets/icon-144.png"/>
         </bt:Images>
         <bt:Urls>
           <bt:Url id="Commands.Url" DefaultValue="https://{{HOST}}/src/commands.html"/>
           <bt:Url id="Taskpane.Url" DefaultValue="https://{{HOST}}/src/taskpane.html"/>
+          <bt:Url id="WebViewRuntime.Url" DefaultValue="https://{{HOST}}/src/commands.html"/>
+          <bt:Url id="JSRuntime.Url" DefaultValue="https://{{HOST}}/src/launchevent.js"/>
         </bt:Urls>
         <bt:ShortStrings>
           <bt:String id="Group.Label" DefaultValue="Raynet"/>

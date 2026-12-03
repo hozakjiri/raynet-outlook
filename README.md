@@ -16,6 +16,11 @@ Doplněk pro Outlook (nový Outlook, Outlook na webu i klasický Outlook pro Win
 - **Firma a osoba z Raynetu.** Když v Raynetu existují, použijí se. Když neexistují, doplněk je založí: firmu i s načtením z **ARES** podle IČO, osobu s vazbou na firmu. Duplicity se kontrolují podle IČO, názvu, domény a e-mailu.
 - **Otevřené obchodní případy** firmy (fáze, hodnota), **nadcházející** a **poslední aktivity**, odkazy do Raynetu.
 
+### Další chování
+- **Připnutý panel** (📌) se při výběru jiného e-mailu sám načte znovu.
+- **Varování před duplicitním OP**: když má firma otevřený OP s podobným názvem, doplněk nabídne přidat e-mail k němu.
+- Dotazy do Raynetu při dohledání kontaktu běží souběžně.
+
 ### Akce
 
 | Kde | Záložka | Co udělá |
@@ -28,6 +33,9 @@ Doplněk pro Outlook (nový Outlook, Outlook na webu i klasický Outlook pro Win
 | | Úkol, Schůzka | jako výše |
 | Schůzka v kalendáři | **Do Raynetu** | Uloží schůzku z Outlooku (čas, místo, účastníci, popis) do Raynetu s vazbou na firmu a OP. **Vazbu si pamatuje**, takže další uložení schůzku v Raynetu aktualizuje a nevytvoří duplicitu |
 | | Úkol | jako výše |
+| Psaní e-mailu | **Zalogovat při odeslání** | Zaškrtnutím se e-mail uloží do Raynetu až při odeslání (s konečným textem) k vybrané firmě/osobě/OP |
+| Odeslání (bez panelu) | automaticky | Volba v Nastavení: každý odeslaný e-mail známému zákazníkovi se uloží jako aktivita. Neznámým adresátům se nic nezakládá, interní e-maily se neukládají, odeslání se nikdy neblokuje |
+| Mobil (Outlook iOS/Android) | čtení e-mailu | Karta klienta, Nový OP, K OP, Úkol, Schůzka do Raynetu, Kalendář (bez exportu .eml a vytváření schůzky v kalendáři Outlooku) |
 | Všude | **Kalendář** | Moje schůzky, úkoly a telefonáty z Raynetu na 7, 14 nebo 30 dní. U každé položky tlačítko **📅 Do Outlooku**, které vytvoří předvyplněnou schůzku v kalendáři Outlooku |
 
 > Trvalé jednosměrné zobrazení celého Raynet kalendáře v Outlooku umí Raynet sám přes odběr internetového kalendáře (Raynet → Kalendář → Synchronizace s MS Outlook). Doplněk to doplňuje o opačný směr a o vazby na firmy a OP.
@@ -71,6 +79,7 @@ Proxy je potřeba, protože prohlížeč v Outlooku nesmí volat Raynet API nap�
 | `POST /api/task` | `PUT task` |
 | `POST /api/meeting` | `PUT meeting` / `PUT phonecall`, aktualizace `POST meeting/{id}` |
 | `POST /api/emaillog` | `PUT email` |
+| `POST /api/sendlog` | (odeslání e-mailu) `person`/`company` lookup → `PUT email` |
 
 ## Nasazení (Netlify, bezplatný tarif)
 
@@ -120,6 +129,8 @@ scripts/smoke-test.mjs         živé ověření proti Raynetu
 web/src/taskpane.html|css      panel (barvy Technotrade)
 web/src/core.js                Outlook API, nastavení, volání proxy, pomocníci
 web/src/app.js                 karta klienta, záložky, akce, kalendář
+web/src/launchevent.js         zalogování při odeslání (OnMessageSend, bez panelu)
+web/src/commands.html          běhové prostředí pro tlačítka a odesílací událost
 web/assets/                    ikony
 netlify/functions/api.mjs      vstupní bod /api/* (Netlify Function)
 lib/handlers.js                endpointy (kontrola duplicit, zakládání, aktivity)

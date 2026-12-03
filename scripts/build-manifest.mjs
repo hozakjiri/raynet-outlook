@@ -22,4 +22,14 @@ const out = readFileSync("manifest.template.xml", "utf8")
   .replaceAll("{{ADDIN_ID}}", addinId);
 
 writeFileSync("manifest.xml", out);
+
+// Adresa API pro odesílací událost v klasickém Outlooku (tam není „location“) – udržet v souladu s hostem
+const leFile = "web/src/launchevent.js";
+const le = readFileSync(leFile, "utf8");
+const cleanHost = host.replace(/^https?:\/\//, "").replace(/\/$/, "");
+const leNew = le.replace(/var RAYNET_API_FALLBACK = "[^"]*";/, `var RAYNET_API_FALLBACK = "https://${cleanHost}";`);
+if (leNew !== le) {
+  writeFileSync(leFile, leNew);
+  console.log(`launchevent.js: API → https://${cleanHost} (nezapomeňte nahrát na GitHub)`);
+}
 console.log(`manifest.xml vytvořen (host=${host}, addinId=${addinId})`);

@@ -42,6 +42,9 @@
       <div class="hint">Použije se, jen když token není vyplněný. Pak je povinný i název instance.</div>
     </details>
 
+    <label class="check mt"><input id="sAutoLog" type="checkbox" /> Automaticky logovat odeslané e-maily známým zákazníkům</label>
+    <div class="hint">Po odeslání se e-mail uloží jako aktivita k firmě/osobě, kterou Raynet u adresáta jednoznačně zná. Neznámým adresátům se nic nezakládá a interní e-maily se neukládají.</div>
+
     <details>
       <summary>Výchozí hodnoty nově zakládaných firem</summary>
       <div class="grid3">
@@ -150,6 +153,11 @@
     <form id="vBc" class="view" hidden novalidate>
       <label for="bcName">Předmět OP *</label>
       <input id="bcName" type="text" maxlength="255" />
+      <div id="bcDup" class="warn-box" hidden>
+        <b>Firma už má otevřený podobný obchodní případ:</b>
+        <ul id="bcDupList"></ul>
+        <button id="bcDupCreate" type="button" class="secondary small">Přesto vytvořit nový OP</button>
+      </div>
       <label for="bcPhase">Fáze</label>
       <select id="bcPhase" class="phase-select"></select>
       <div class="grid">
@@ -226,9 +234,14 @@
 
     <!-- Zalogovat e-mail (psaní) -->
     <form id="vLog" class="view" hidden novalidate>
-      <p class="hint">Uloží e-mail tak, jak je teď napsaný, jako e-mailovou aktivitu k vybrané firmě, osobě a OP.</p>
       <label for="lBc">Obchodní případ</label>
       <select id="lBc" class="bc-select"></select>
+      <div class="onsend box">
+        <label class="check"><input id="lOnSend" type="checkbox" /> <b>Zalogovat do Raynetu při odeslání</b></label>
+        <div id="lOnSendState" class="hint">E-mail se uloží až ve chvíli odeslání, s konečným textem – k vybrané firmě, osobě a OP.</div>
+      </div>
+      <div id="lAutoInfo" class="hint"></div>
+      <p class="hint">Nebo ho zalogujte hned, tak jak je teď napsaný:</p>
       <label for="lPreview">Náhled</label>
       <textarea id="lPreview" rows="7" readonly></textarea>
       <button type="submit">Zalogovat do Raynetu</button>

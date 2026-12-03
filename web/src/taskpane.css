@@ -151,3 +151,18 @@ body { padding-bottom: 72px; }
 .ares-item b { display: block; font-size: 13px; }
 .ares-item .in-rn { color: #1e7b34; font-weight: 600; }
 .row-ico .small { align-self: flex-end; }
+
+.warn-box { border: 1px solid #f0c36d; background: #fff8e6; border-radius: 4px; padding: 8px 10px; margin-top: 8px; font-size: 12px; }
+.warn-box ul { margin: 6px 0; padding-left: 0; list-style: none; }
+.warn-box li { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 3px 0; }
+.warn-box li button { width: auto; margin: 0; padding: 3px 8px; font-size: 11px; }
+
+.onsend { background: #f6f6f6; border-left: 3px solid var(--red); }
+.onsend.on { background: #eef6f0; border-left-color: #1e7b34; }
+
+/* Outlook v mobilu – větší dotykové cíle, celá šířka */
+body.mobile { font-size: 15px; padding: 0 12px 80px; }
+body.mobile input, body.mobile select, body.mobile textarea { font-size: 16px; padding: 9px 10px; }
+body.mobile button { padding: 12px; font-size: 15px; }
+body.mobile #tabs button { font-size: 13px; padding: 9px 2px; }
+body.mobile .mini-list li { padding: 6px 0; font-size: 14px; }

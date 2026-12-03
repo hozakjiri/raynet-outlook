@@ -143,7 +143,20 @@ RN.setCustomProp = async (name, value) => {
   await call((cb) => props.saveAsync(cb));
 };
 
+RN.removeCustomProp = async (name) => {
+  const props = await call((cb) => Office.context.mailbox.item.loadCustomPropertiesAsync(cb));
+  props.remove(name);
+  await call((cb) => props.saveAsync(cb));
+};
+
+/** Outlook v mobilu (iOS/Android) – některé funkce tam nejsou (nová schůzka v kalendáři, export .eml, připnutí). */
+RN.isMobile = () => {
+  const p = (Office.context.diagnostics && Office.context.diagnostics.platform) || Office.context.platform || "";
+  return /ios|android/i.test(String(p));
+};
+
 RN.openOutlookAppointment = ({ subject, start, end, location, body, attendees }) => {
+  if (RN.isMobile() || typeof Office.context.mailbox.displayNewAppointmentForm !== "function") return false;
   Office.context.mailbox.displayNewAppointmentForm({
     requiredAttendees: attendees || [],
     start,
@@ -152,6 +165,7 @@ RN.openOutlookAppointment = ({ subject, start, end, location, body, attendees })
     subject: subject || "",
     body: body || "",
   });
+  return true;
 };
 
 // ---------------- pomocníci ----------------
