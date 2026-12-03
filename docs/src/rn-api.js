@@ -12,6 +12,7 @@
     agenda: () => agenda,
     ares: () => ares,
     attach: () => attach,
+    bcbycode: () => bcbycode,
     businesscase: () => businesscase,
     client: () => client,
     companies: () => companies,
@@ -19,9 +20,12 @@
     emaillog: () => emaillog,
     lookup: () => lookup,
     meeting: () => meeting,
+    overdue: () => overdue,
     resolveParties: () => resolveParties,
     sendlog: () => sendlog,
-    task: () => task
+    task: () => task,
+    taskupdate: () => taskupdate,
+    users: () => users
   });
 
   // lib/bytes.js
@@ -262,6 +266,36 @@
       if (active) q.status = "B_ACTIVE";
       return (await list("/businessCase/", q)).map(mapBusinessCase);
     }
+    async function findBusinessCaseByCode(code) {
+      const c = String(code || "").trim().toUpperCase();
+      if (!c) return null;
+      const found = (await list("/businessCase/", { code: c, limit: 2 }))[0];
+      return found ? mapBusinessCase(found) : null;
+    }
+    async function listUsers() {
+      const key = (instance || user) + "|users";
+      const c = phaseCache.get(key);
+      if (c && Date.now() - c.at < 10 * 60 * 1e3) return c.data;
+      const data = (await list("/userAccount/", { limit: 500, sortColumn: "username", sortDirection: "ASC" })).filter((u) => {
+        var _a;
+        return (_a = u.person) == null ? void 0 : _a.id;
+      }).map((u) => ({ personId: u.person.id, name: u.person.fullName || [u.person.firstName, u.person.lastName].filter(Boolean).join(" ") || u.username, username: u.username })).sort((a, b) => a.name.localeCompare(b.name, "cs"));
+      phaseCache.set(key, { at: Date.now(), data });
+      return data;
+    }
+    async function listOverdueTasks(personId, todayYmd) {
+      const base = { limit: 100, sortColumn: "deadline", sortDirection: "ASC", "deadline[LT]": todayYmd };
+      const [own, mine] = await Promise.all([
+        list("/task/", { ...base, "owner-id": personId }).catch(() => []),
+        list("/task/", { ...base, personFilter: personId }).catch(() => [])
+      ]);
+      const seen = /* @__PURE__ */ new Set();
+      return [...own, ...mine].filter((t) => !seen.has(t.id) && seen.add(t.id)).filter((t) => !["COMPLETED", "CANCELLED"].includes(t.status)).map((t) => ({ ...mapActivity(t, "Task"), resolver: t.resolver ? { id: t.resolver.id, name: t.resolver.fullName || t.resolver.name || null } : null, url: url("Task", t.id) }));
+    }
+    async function updateTask(id, data) {
+      await call2("POST", `/task/${id}/`, { json: clean({ ...data }) });
+      return id;
+    }
     async function getBusinessCase(id) {
       return (await call2("GET", `/businessCase/${id}/`)).data;
     }
@@ -341,6 +375,10 @@
       attachFile,
       listBusinessCases,
       getBusinessCase,
+      findBusinessCaseByCode,
+      listUsers,
+      listOverdueTasks,
+      updateTask,
       setBusinessCasePhase,
       listActivities,
       createTask,
@@ -384,8 +422,15 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     const rel = ((_a = p.primaryRelationship) == null ? void 0 : _a.company) || p.company || null;
     return { id: p.id, name, company: rel ? { id: rel.id, name: rel.name } : null };
   }
+  function findBcCode(...texts) {
+    for (const t of texts) {
+      const m = String(t || "").match(/\bOP-\d{2}-\d{1,6}\b/i);
+      if (m) return m[0].toUpperCase();
+    }
+    return null;
+  }
   function mapBusinessCase(b) {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d, _e, _f;
     if (!b) return null;
     return {
       id: b.id,
@@ -394,7 +439,9 @@ Content-Type: ${contentType || "application/octet-stream"}\r
       phase: ((_a = b.businessCasePhase) == null ? void 0 : _a.value) || ((_b = b.businessCasePhase) == null ? void 0 : _b.code01) || null,
       phaseId: (_d = (_c = b.businessCasePhase) == null ? void 0 : _c.id) != null ? _d : null,
       totalAmount: (_e = b.totalAmount) != null ? _e : null,
-      scheduledEnd: b.scheduledEnd || null
+      scheduledEnd: b.scheduledEnd || null,
+      status: b.status || null,
+      company: b.company ? { id: (_f = b.company.id) != null ? _f : b.company, name: b.company.name || null } : null
     };
   }
   var ACTIVITY_TYPES = { Task: "\xDAkol", Meeting: "Sch\u016Fzka", PhoneCall: "Telefon\xE1t", Email: "E-mail", Letter: "Dopis", Event: "Ud\xE1lost" };
@@ -916,19 +963,27 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     if (!b.deadline) throw new InputError("Vypl\u0148te term\xEDn \xFAkolu");
     const ownerId = await requireOwner(rn);
     const { companyId, personId, report } = await resolveParties(rn, b, context);
+    const note = b.description ? textToHtml(txt(b.description)) : "";
+    const mail = b.includeEmail ? toRaynetHtml({ html: b.emailHtml, text: b.emailBody }) : "";
+    const mailHead = b.includeEmail ? `<p><b>E-mail:</b> ${escapeHtmlLite(b.emailSubject || "")}${b.emailFrom ? " \u2013 od " + escapeHtmlLite(b.emailFrom) : ""}</p>` : "";
+    const description = [note, mail ? "<hr>" + mailHead + mail : ""].filter(Boolean).join("") || void 0;
+    const resolver = num(b.resolverId) || ownerId;
     const id = await rn.createTask({
       title: txt(b.title.trim(), 255),
       priority: b.priority || "DEFAULT",
       owner: ownerId,
-      resolver: num(b.resolverId) || ownerId,
+      resolver,
       deadline: b.deadline,
       scheduledFrom: b.scheduledFrom || void 0,
       company: companyId || void 0,
       person: personId || void 0,
       businessCase: num(b.businessCaseId),
-      description: b.description ? textToHtml(txt(b.description)) : void 0
+      description
     });
-    return json(201, { id, url: rn.url("Task", id), ...report, warnings: [] });
+    const warnings = [];
+    const filesAttached = await attachFiles(rn, "task", id, b.files, warnings);
+    await attachEml(rn, "task", id, b.eml, warnings);
+    return json(201, { id, url: rn.url("Task", id), handedOver: resolver !== ownerId, filesAttached, ...report, warnings });
   });
   var meeting = handler(async ({ request, context, rn }) => {
     var _a, _b;
@@ -968,6 +1023,37 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     const id = kind === "meeting" ? await rn.createMeeting({ ...data, meetingPlace: b.place || void 0 }) : await rn.createPhoneCall(data);
     return json(201, { id, kind, url: rn.url(kind === "meeting" ? "Meeting" : "PhoneCall", id), action: "created", ...report, warnings: [] });
   });
+  var bcbycode = handler(async ({ request, rn }) => {
+    const code = findBcCode(request.query.get("code"));
+    if (!code) throw new InputError("Neplatn\xE9 \u010D\xEDslo OP");
+    const bc = await rn.findBusinessCaseByCode(code);
+    if (!bc) return json(404, { error: `${code} v Raynetu nenalezen` });
+    return json(200, { ...bc, url: rn.businessCaseUrl(bc.id) });
+  });
+  var users = handler(async ({ rn }) => {
+    const [me, list] = await Promise.all([rn.findOwnerPersonId(), rn.listUsers()]);
+    return json(200, { me, users: list });
+  });
+  var overdue = handler(async ({ request, rn }) => {
+    const ownerId = await requireOwner(rn);
+    const today = /^\d{4}-\d{2}-\d{2}$/.test(request.query.get("today") || "") ? request.query.get("today") : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    return json(200, await rn.listOverdueTasks(ownerId, today));
+  });
+  var taskupdate = handler(async ({ request, rn }) => {
+    const b = await request.json();
+    const id = num(b.id);
+    if (!id) throw new InputError("Chyb\xED ID \xFAkolu");
+    if (b.action === "complete") {
+      await rn.updateTask(id, { status: "COMPLETED", completed: b.now || void 0 });
+      return json(200, { id, status: "COMPLETED" });
+    }
+    if (b.action === "postpone") {
+      if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(b.deadline || "")) throw new InputError("Neplatn\xFD nov\xFD term\xEDn");
+      await rn.updateTask(id, { deadline: b.deadline });
+      return json(200, { id, deadline: b.deadline });
+    }
+    throw new InputError("Nezn\xE1m\xE1 akce");
+  });
   var emaillog = handler(async ({ request, context, rn }) => {
     const b = await request.json();
     const ownerId = await requireOwner(rn);
@@ -981,18 +1067,32 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     return json(201, { id, url: rn.url("Email", id), filesAttached, ...report, warnings });
   });
   var sendlog = handler(async ({ request, context, rn }) => {
-    var _a;
+    var _a, _b, _c, _d;
     const b = await request.json();
     const ownerId = await requireOwner(rn);
     const warnings = [];
     const mail = { subject: b.emailSubject, body: b.emailBody, html: b.emailHtml, date: b.emailDate };
+    const code = findBcCode(b.emailSubject, b.emailBody);
+    const codeBc = code ? await rn.findBusinessCaseByCode(code).catch(() => null) : null;
+    const followUpDays = num((_a = b.explicit) == null ? void 0 : _a.followUpDays);
     if (b.explicit) {
-      const { companyId, personId, report } = await resolveParties(rn, b.explicit, context);
-      const bcId = num(b.explicit.businessCaseId);
+      const explicit = { ...b.explicit };
+      if (!explicit.businessCaseId && codeBc) {
+        explicit.businessCaseId = codeBc.id;
+        if (!explicit.companyId && !explicit.newCompany && ((_b = codeBc.company) == null ? void 0 : _b.id)) explicit.companyId = codeBc.company.id;
+      }
+      const { companyId, personId, report } = await resolveParties(rn, explicit, context);
+      const bcId = num(explicit.businessCaseId);
       if (!companyId && !personId && !bcId) return json(200, { logged: false, reason: "bez c\xEDle" });
       const id = await logEmail(rn, { ownerId, companyId, personId, businessCaseId: bcId, ...mail }, warnings);
       const filesAttached = id ? bcId ? await attachFiles(rn, "businessCase", bcId, b.files, warnings) : await attachFiles(rn, "email", id, b.files, warnings) : 0;
-      return json(id ? 201 : 200, { logged: !!id, id, mode: "explicit", filesAttached, ...report, warnings });
+      const followUp = followUpDays ? await createFollowUp(rn, { ownerId, companyId, personId, businessCaseId: bcId, subject: b.emailSubject, days: followUpDays, now: b.emailDate }, warnings) : null;
+      return json(id ? 201 : 200, { logged: !!id, id, mode: "explicit", businessCaseId: bcId || null, followUp, filesAttached, ...report, warnings });
+    }
+    if (b.auto && codeBc) {
+      const id = await logEmail(rn, { ownerId, companyId: (_c = codeBc.company) == null ? void 0 : _c.id, businessCaseId: codeBc.id, ...mail }, warnings);
+      const filesAttached = id ? await attachFiles(rn, "businessCase", codeBc.id, b.files, warnings) : 0;
+      return json(id ? 201 : 200, { logged: !!id, id, mode: "auto-op", businessCaseId: codeBc.id, code, filesAttached, warnings });
     }
     if (!b.auto) return json(200, { logged: false, reason: "vypnuto" });
     for (const r of (b.recipients || []).slice(0, 10)) {
@@ -1000,7 +1100,7 @@ Content-Type: ${contentType || "application/octet-stream"}\r
       if (!email) continue;
       const personP = rn.findPersonByEmail(email);
       const [person, companies2] = await Promise.all([personP, rn.findCompaniesForEmail(email, personP)]);
-      const companyId = ((_a = person == null ? void 0 : person.company) == null ? void 0 : _a.id) || (companies2.length === 1 ? companies2[0].id : null);
+      const companyId = ((_d = person == null ? void 0 : person.company) == null ? void 0 : _d.id) || (companies2.length === 1 ? companies2[0].id : null);
       if (!person && !companyId) continue;
       const id = await logEmail(rn, { ownerId, companyId, personId: person == null ? void 0 : person.id, ...mail }, warnings);
       const filesAttached = id ? await attachFiles(rn, "email", id, b.files, warnings) : 0;
@@ -1008,6 +1108,31 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     }
     return json(200, { logged: false, reason: "\u017E\xE1dn\xFD zn\xE1m\xFD z\xE1kazn\xEDk mezi adres\xE1ty" });
   });
+  async function createFollowUp(rn, { ownerId, companyId, personId, businessCaseId, subject, days, now }, warnings) {
+    try {
+      const m = String(now || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+      const d = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : /* @__PURE__ */ new Date();
+      d.setUTCDate(d.getUTCDate() + Math.min(Math.max(days, 1), 90));
+      const deadline = d.toISOString().slice(0, 10) + " 09:00";
+      const clean2 = String(subject || "").replace(/^\s*((re|fw|fwd|odp|vs|aw|wg)\s*:\s*)+/i, "").trim();
+      const id = await rn.createTask({
+        title: txt(`Ozvat se: ${clean2 || "odeslan\xFD e-mail"}`, 255),
+        priority: "DEFAULT",
+        owner: ownerId,
+        resolver: ownerId,
+        deadline,
+        company: companyId || void 0,
+        person: personId || void 0,
+        businessCase: businessCaseId || void 0,
+        description: textToHtml(`P\u0159ipom\xEDnka z Outlooku \u2013 zkontrolovat, zda z\xE1kazn\xEDk na e-mail \u201E${clean2}\u201C odpov\u011Bd\u011Bl, p\u0159\xEDpadn\u011B se ozvat.`)
+      });
+      return { id, deadline };
+    } catch (e) {
+      warnings.push("P\u0159ipom\xEDnku se nepoda\u0159ilo vytvo\u0159it: " + e.message);
+      return null;
+    }
+  }
+  var escapeHtmlLite = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   async function bcCode(rn, id) {
     var _a;
     try {
@@ -1023,8 +1148,8 @@ Content-Type: ${contentType || "application/octet-stream"}\r
 
   // lib/local-api.js
   var ROUTES = {
-    GET: ["config", "lookup", "companies", "ares", "client", "agenda"],
-    POST: ["businesscase", "attach", "task", "meeting", "emaillog", "sendlog"]
+    GET: ["config", "lookup", "companies", "ares", "client", "agenda", "bcbycode", "users", "overdue"],
+    POST: ["businesscase", "attach", "task", "meeting", "emaillog", "sendlog", "taskupdate"]
   };
   var log = { log: console.log, warn: console.warn, error: console.error };
   async function call(method, path, body, headers) {

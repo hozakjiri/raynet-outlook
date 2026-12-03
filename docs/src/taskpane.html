@@ -73,6 +73,9 @@
   <!-- ============================ HLAVNÍ PANEL ============================ -->
   <div id="main" hidden>
 
+    <!-- Rozpoznané číslo OP v e-mailu -->
+    <div id="opBanner" class="op-banner" hidden></div>
+
     <!-- KARTA KLIENTA (kontext pro všechny akce) -->
     <section id="ctx">
       <div class="row-between">
@@ -211,6 +214,9 @@
     <form id="vTask" class="view" hidden novalidate>
       <label for="tTitle">Úkol *</label>
       <input id="tTitle" type="text" maxlength="255" />
+      <label for="tResolver">Řeší</label>
+      <select id="tResolver"><option value="">já</option></select>
+      <div id="tResolverHint" class="hint" hidden>Úkol se v Raynetu objeví vybranému kolegovi – s textem e-mailu a vybranými přílohami. E-mail mu nemusíte přeposílat.</div>
       <div class="grid">
         <div><label for="tDeadline">Termín *</label><input id="tDeadline" type="datetime-local" /></div>
         <div><label for="tPriority">Priorita</label>
@@ -224,9 +230,11 @@
       </div>
       <label for="tBc">Obchodní případ</label>
       <select id="tBc" class="bc-select"></select>
-      <label for="tDesc">Popis</label>
-      <textarea id="tDesc" rows="5"></textarea>
-      <button type="submit">Vytvořit úkol</button>
+      <label for="tDesc">Poznámka</label>
+      <textarea id="tDesc" rows="4"></textarea>
+      <label class="check read-only-mail" id="tMailWrap"><input id="tMail" type="checkbox" checked /> Vložit do úkolu celý e-mail (formátovaný)</label>
+      <div id="tAtt" class="att-pick"></div>
+      <button type="submit" id="tSubmit">Vytvořit úkol</button>
     </form>
 
     <!-- Schůzka / telefonát -->
@@ -256,9 +264,19 @@
     <form id="vLog" class="view" hidden novalidate>
       <label for="lBc">Obchodní případ</label>
       <select id="lBc" class="bc-select"></select>
+      <button id="lCodeBtn" type="button" class="secondary small mt" hidden></button>
       <div class="onsend box">
         <label class="check"><input id="lOnSend" type="checkbox" /> <b>Zalogovat do Raynetu při odeslání</b></label>
         <div id="lOnSendState" class="hint">E-mail se uloží až ve chvíli odeslání, s konečným textem – k vybrané firmě, osobě a OP.</div>
+        <label for="lFollowUp" class="sub">Připomenout mi, ať se ozvu</label>
+        <select id="lFollowUp">
+          <option value="">— nepřipomínat —</option>
+          <option value="2">za 2 dny</option>
+          <option value="3">za 3 dny</option>
+          <option value="7">za týden</option>
+          <option value="14">za 14 dní</option>
+        </select>
+        <div class="hint">Při odeslání se v Raynetu založí úkol „Ozvat se: …“ s termínem v 9:00 – nabídka nezapadne.</div>
       </div>
       <div id="lAutoInfo" class="hint"></div>
       <p class="hint">Nebo ho zalogujte hned, tak jak je teď napsaný:</p>
@@ -278,6 +296,7 @@
         </div>
         <button id="aRefresh" type="button" class="icon" title="Obnovit">⟳</button>
       </div>
+      <div id="overdueList"></div>
       <div id="agendaList"></div>
       <p class="hint">„📅 Do Outlooku“ vytvoří v kalendáři Outlooku předvyplněnou schůzku z Raynetu.</p>
       <details class="hint">

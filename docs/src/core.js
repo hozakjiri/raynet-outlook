@@ -71,6 +71,21 @@ const isAsync = (prop) => prop && typeof prop.getAsync === "function";
 const getProp = async (prop) => (isAsync(prop) ? call((cb) => prop.getAsync(cb)) : prop);
 
 /** Sjednocený pohled na otevřenou položku: e-mail / schůzka, čtení / psaní. */
+/** Číslo OP v textu – např. „OP-26-148“ (stejné pravidlo jako lib/raynet.js findBcCode). */
+RN.findBcCode = (...texts) => {
+  for (const t of texts) {
+    const m = String(t || "").match(/\bOP-\d{2}-\d{1,6}\b/i);
+    if (m) return m[0].toUpperCase();
+  }
+  return null;
+};
+
+/** Předmět psaného e-mailu / schůzky – zápis. */
+RN.setSubject = (text) =>
+  new Promise((resolve, reject) =>
+    Office.context.mailbox.item.subject.setAsync(text, (r) => (r.status === Office.AsyncResultStatus.Succeeded ? resolve() : reject(new Error(r.error?.message || "Předmět nejde změnit")))),
+  );
+
 RN.readItem = async () => {
   const item = Office.context.mailbox.item;
   const isAppt = item.itemType === Office.MailboxEnums.ItemType.Appointment;

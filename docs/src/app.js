@@ -4,7 +4,7 @@
 
 const $ = RN.$;
 const NEW = "__new__";
-const S = { info: null, config: null, lookup: null, client: null, tab: null, apptLinkId: null, agendaLoaded: false };
+const S = { info: null, config: null, lookup: null, client: null, tab: null, apptLinkId: null, agendaLoaded: false, codeBc: null, users: null, bcCodes: {} };
 
 const TABS = {
   read: [["vBc", "Nový OP"], ["vAttach", "K OP"], ["vTask", "Úkol"], ["vMeeting", "Schůzka"], ["vAgenda", "Kalendář"]],
@@ -31,7 +31,7 @@ Office.onReady((info) => {
   $("btnCancelSettings").addEventListener("click", showMain);
   $("btnBack").addEventListener("click", showMain);
 
-  $("who").addEventListener("change", () => loadContext($("who").value));
+  $("who").addEventListener("change", () => loadContext($("who").value).then(applyCodeBc));
   $("company").addEventListener("change", onCompanyChange);
   $("companySearch").addEventListener("input", RN.debounce(onCompanySearch, 350));
   $("btnAres").addEventListener("click", onAres);
@@ -69,7 +69,17 @@ Office.onReady((info) => {
   $("vTask").addEventListener("submit", submitTask);
   $("vMeeting").addEventListener("submit", submitMeeting);
   $("vLog").addEventListener("submit", submitLog);
-  $("lOnSend").addEventListener("change", syncOnSend);
+  $("lOnSend").addEventListener("change", () => {
+    if (!$("lOnSend").checked) $("lFollowUp").value = "";
+    syncOnSend();
+  });
+  $("lFollowUp").addEventListener("change", () => {
+    if ($("lFollowUp").value) $("lOnSend").checked = true;
+    syncOnSend();
+  });
+  $("lBc").addEventListener("change", updateCodeButton);
+  $("lCodeBtn").addEventListener("click", insertCodeToSubject);
+  $("tResolver").addEventListener("change", onResolverChange);
   for (const id of ["lBc", "company", "personPick", "createPerson"]) $(id).addEventListener("change", () => $("lOnSend").checked && syncOnSend());
   $("aRefresh").addEventListener("click", loadAgenda);
   document.querySelectorAll('input[name="aRange"]').forEach((r) => r.addEventListener("change", loadAgenda));
@@ -193,6 +203,8 @@ async function init() {
 
   await loadContext($("who").value, lookupP);
   if (gen !== initGen) return;
+  await detectBcCode();
+  if (gen !== initGen) return;
   $("loading").hidden = true;
   showMain();
   registerItemChanged();
@@ -272,6 +284,7 @@ function switchTab(id) {
   $("ctx").hidden = id === "vAgenda";
   RN.status("");
   if (id === "vAgenda" && !S.agendaLoaded) loadAgenda();
+  if (id === "vTask" && !S.users) loadUsers();
   // psaný e-mail: přílohy se mohly mezitím přidat → načíst znovu
   if (id === "vLog" && S.info?.compose)
     RN.listAttachments(Office.context.mailbox.item, true).then((list) => {
@@ -302,7 +315,12 @@ function prefillViews() {
   // Úkol
   $("tTitle").value = i.mode === "read" ? `Vyřídit: ${subj}` : subj;
   $("tDeadline").value = RN.toLocalInput(daysFromNow(1, 9));
-  $("tDesc").value = i.mode === "appointment" ? RN.trimBody(i.body, 1500) : RN.mailHeader(i) + "\n\n" + RN.trimBody(i.body, 1500);
+  // čtený e-mail: celý formátovaný e-mail jde do úkolu přes zaškrtávátko, sem jen poznámka
+  $("tDesc").value = i.mode === "read" ? "" : i.mode === "appointment" ? RN.trimBody(i.body, 1500) : RN.mailHeader(i) + "\n\n" + RN.trimBody(i.body, 1500);
+  $("tMailWrap").hidden = i.mode !== "read";
+  $("tMail").checked = i.mode === "read";
+  $("tResolver").value = "";
+  onResolverChange();
 
   // Schůzka
   if (i.mode === "appointment") {
@@ -325,6 +343,7 @@ function prefillViews() {
   renderAttachmentPicker("bcAtt", i.attachments);
   renderAttachmentPicker("atAtt", i.attachments);
   renderAttachmentPicker("lAtt", i.attachments);
+  renderAttachmentPicker("tAtt", i.mode === "read" ? i.attachments : []);
 
   // Zalogovat (psaní)
   $("lPreview").value = `Předmět: ${i.subject}\n\n${RN.trimBody(i.body, 3000)}`;
@@ -550,10 +569,14 @@ function fillBcSelects(bcs) {
     const prev = sel.value;
     sel.innerHTML = "";
     sel.add(new Option(sel.dataset.required ? (bcs.length ? "— vyberte OP —" : "— firma nemá otevřené OP —") : "— bez OP —", ""));
-    for (const b of bcs) sel.add(new Option(`${b.code ? b.code + " · " : ""}${b.name}${b.phase ? " (" + b.phase + ")" : ""}`, b.id));
+    for (const b of bcs) {
+      if (b.code) S.bcCodes[b.id] = b.code;
+      sel.add(new Option(`${b.code ? b.code + " · " : ""}${b.name}${b.phase ? " (" + b.phase + ")" : ""}`, b.id));
+    }
     if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
     else if (sel.dataset.required && bcs.length === 1) sel.value = String(bcs[0].id);
   });
+  updateCodeButton();
 }
 
 async function onCompanySearch(ev) {
@@ -808,15 +831,23 @@ function submitTask(ev) {
     if (!$("tTitle").value.trim()) throw new Error("Vyplňte název úkolu.");
     const deadline = RN.fromLocalInput($("tDeadline").value);
     if (!deadline) throw new Error("Vyplňte termín.");
+    const warnings = [];
+    const includeEmail = S.info.mode === "read" && $("tMail").checked;
+    const from = S.info.people.find((p) => p.role === "odesílatel");
     const res = await RN.api("POST", "/task", {
       ...ctxPayload(),
       title: $("tTitle").value.trim(),
       deadline: RN.toRaynet(deadline),
       priority: $("tPriority").value,
       businessCaseId: $("tBc").value || null,
+      resolverId: $("tResolver").value || null,
       description: $("tDesc").value,
+      includeEmail,
+      ...(includeEmail ? { ...mailFields(), emailFrom: from ? `${from.name ? from.name + " " : ""}<${from.email}>` : null } : {}),
+      files: S.info.mode === "read" ? await selectedFiles("tAtt", S.info.attachments, warnings) : [],
     });
-    showDone("✓ Úkol vytvořen", res, [], "Otevřít úkol");
+    const who = $("tResolver").value ? $("tResolver").selectedOptions[0].text : null;
+    showDone(who ? `✓ Úkol předán: ${who}` : "✓ Úkol vytvořen", res, warnings, "Otevřít úkol");
   });
 }
 
@@ -884,6 +915,11 @@ async function loadOnSendState() {
   let raw = await RN.getCustomProp("raynetLog");
   if (raw && raw.includes('"skip"')) raw = null;
   $("lOnSend").checked = !!raw;
+  let saved = null;
+  try {
+    saved = raw ? JSON.parse(raw) : null;
+  } catch {}
+  $("lFollowUp").value = saved?.followUpDays ? String(saved.followUpDays) : "";
   renderOnSendState(raw ? "saved" : null);
   $("lAutoInfo").textContent = RN.settings.autoLogSent
     ? "Automatické logování známým zákazníkům je zapnuté (Nastavení ⚙) – i bez zaškrtnutí se e-mail uloží, pokud Raynet adresáta zná."
@@ -898,14 +934,15 @@ function renderOnSendState(state, err) {
     state === "error"
       ? "Nepodařilo se uložit: " + err
       : $("lOnSend").checked
-        ? `✓ Po odeslání se zaloguje${company && company.value ? " k firmě " + company.text.replace(/^➕\s*/, "") : ""}${$("lBc").value ? " a OP " + $("lBc").selectedOptions[0].text : ""}.`
+        ? `✓ Po odeslání se zaloguje${company && company.value ? " k firmě " + company.text.replace(/^➕\s*/, "") : ""}${$("lBc").value ? " a OP " + $("lBc").selectedOptions[0].text : ""}.` +
+          ($("lFollowUp").value ? ` Připomínka „Ozvat se“ za ${$("lFollowUp").selectedOptions[0].text.replace(/^za /, "")}.` : "")
         : "E-mail se uloží až ve chvíli odeslání, s konečným textem – k vybrané firmě, osobě a OP.";
 }
 
 async function syncOnSend() {
   try {
     if ($("lOnSend").checked) {
-      const payload = { ...ctxPayload(), businessCaseId: $("lBc").value || null };
+      const payload = { ...ctxPayload(), businessCaseId: $("lBc").value || null, followUpDays: Number($("lFollowUp").value) || null };
       if (!payload.companyId && !payload.newCompany && !payload.personId && !payload.newPerson && !payload.businessCaseId)
         throw new Error("vyberte firmu, osobu nebo OP.");
       await RN.setCustomProp("raynetLog", JSON.stringify(payload));
@@ -952,6 +989,8 @@ async function loadAgenda() {
   const box = $("agendaList");
   box.innerHTML = "";
   box.append(RN.el("p", { class: "muted" }, "Načítám…"));
+  const today = RN.toRaynet(new Date()).slice(0, 10);
+  loadOverdue(today);
   try {
     const items = await RN.api("GET", `/agenda?from=${encodeURIComponent(RN.toRaynet(from))}&till=${encodeURIComponent(RN.toRaynet(till))}`);
     S.agendaLoaded = true;
@@ -983,7 +1022,8 @@ async function loadAgenda() {
               a.status === "COMPLETED" ? RN.el("span", { class: "muted" }, " ✓ hotovo") : a.status === "CANCELLED" ? RN.el("span", { class: "muted" }, " zrušeno") : null,
             ),
             RN.el("div", { class: "muted" }, [a.company?.name, a.businessCase?.name, a.place].filter(Boolean).join(" · ")),
-            start && !RN.isMobile()
+            a.type === "Task" && !["COMPLETED", "CANCELLED"].includes(a.status) ? taskActions(a, false) : null,
+            start && !RN.isMobile() && a.type !== "Task"
               ? RN.el(
                   "button",
                   {
@@ -1008,6 +1048,187 @@ async function loadAgenda() {
   } catch (e) {
     box.innerHTML = "";
     RN.status(e.message, "error");
+  }
+}
+
+/** Moje úkoly po termínu – nahoře v Kalendáři. */
+async function loadOverdue(today) {
+  const box = $("overdueList");
+  box.innerHTML = "";
+  let items;
+  try {
+    items = await RN.api("GET", `/overdue?today=${today}`);
+  } catch {
+    return; // přehled po termínu je doplněk – chyba nesmí shodit kalendář
+  }
+  if (!items.length) return;
+  const wrap = RN.el("div", { class: "overdue" }, RN.el("div", { class: "overdue-title" }, `⚠ Po termínu (${items.length})`));
+  for (const a of items) {
+    const due = RN.fromRaynet(a.scheduledFrom);
+    const days = due ? Math.max(1, Math.round((new Date(today + "T00:00") - new Date(due.toDateString())) / 864e5)) : null;
+    wrap.append(
+      RN.el(
+        "div",
+        { class: "ag-item" },
+        RN.el(
+          "div",
+          { class: "ag-body" },
+          RN.el("div", {}, a.url ? RN.el("a", { href: a.url, target: "_blank", rel: "noopener" }, a.title) : a.title),
+          RN.el(
+            "div",
+            { class: "muted" },
+            RN.el("span", { class: "late" }, due ? `${RN.fmtDay(due)}${days ? ` (${days} ${days === 1 ? "den" : days < 5 ? "dny" : "dní"})` : ""}` : "bez termínu"),
+            [a.company?.name, a.businessCase?.name].filter(Boolean).map((x) => " · " + x).join(""),
+          ),
+          taskActions(a, true),
+        ),
+      ),
+    );
+  }
+  box.append(wrap);
+}
+
+/** Tlačítka u úkolu: hotovo / posunout termín. */
+function taskActions(a, overdue) {
+  const due = RN.fromRaynet(a.scheduledFrom);
+  const act = async (btn, body, okText) => {
+    btn.disabled = true;
+    btn.textContent = "…";
+    try {
+      await RN.api("POST", "/taskupdate", { id: a.id, ...body });
+      btn.textContent = okText;
+      RN.status(okText + ": " + a.title, "ok");
+      setTimeout(loadAgenda, 600);
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = "Chyba";
+      RN.status(e.message, "error");
+    }
+  };
+  const postpone = (days) => {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    d.setHours(due ? due.getHours() : 9, due ? due.getMinutes() : 0, 0, 0);
+    return RN.toRaynet(d);
+  };
+  const b = (label, fn) => RN.el("button", { type: "button", class: "chip", onclick: (e) => fn(e.currentTarget) }, label);
+  return RN.el(
+    "div",
+    { class: "task-actions" },
+    b("✓ Hotovo", (btn) => act(btn, { action: "complete", now: RN.toRaynet(new Date()) }, "✓ Hotovo")),
+    overdue ? b("Zítra", (btn) => act(btn, { action: "postpone", deadline: postpone(1) }, "Posunuto na zítra")) : null,
+    b("+ týden", (btn) => act(btn, { action: "postpone", deadline: overdue ? postpone(7) : RN.toRaynet(new Date((due || new Date()).getTime() + 7 * 864e5)) }, "Posunuto o týden")),
+  );
+}
+
+// ============================== ČÍSLO OP V E-MAILU ==============================
+
+async function detectBcCode() {
+  S.codeBc = null;
+  $("opBanner").hidden = true;
+  const code = RN.findBcCode(S.info.subject, S.info.body);
+  if (!code) return;
+  const banner = $("opBanner");
+  banner.innerHTML = "";
+  banner.classList.remove("missing");
+  try {
+    S.codeBc = await RN.api("GET", `/bcbycode?code=${encodeURIComponent(code)}`);
+  } catch (e) {
+    banner.classList.add("missing");
+    banner.append(`V e-mailu je číslo ${code}, ale v Raynetu jsem ho nenašel.`);
+    banner.hidden = false;
+    return;
+  }
+  await applyCodeBc();
+  const bc = S.codeBc;
+  const closed = bc.status && bc.status !== "B_ACTIVE";
+  const where = { read: "v záložce „K OP“", compose: "pro zalogování", appointment: "" }[S.info.mode] || "";
+  banner.append(
+    "🔗 E-mail patří k ",
+    RN.el("b", {}, bc.code),
+    ` – ${bc.name}`,
+    RN.el(
+      "span",
+      { class: "muted" },
+      [bc.company?.name, bc.phase, closed ? "OP je uzavřený" : null, `předvybráno ${where}`.trim()].filter(Boolean).join(" · "),
+      bc.url ? [" · ", RN.el("a", { href: bc.url, target: "_blank", rel: "noopener" }, "otevřít ↗")] : null,
+    ),
+  );
+  banner.hidden = false;
+  if (S.info.mode === "read") switchTab("vAttach");
+}
+
+/** Předvybrat firmu a OP podle čísla OP z e-mailu (po každém načtení kontextu). */
+async function applyCodeBc() {
+  const bc = S.codeBc;
+  if (!bc) return;
+  const cid = bc.company?.id ? String(bc.company.id) : null;
+  if (cid && $("company").value !== cid) {
+    if (![...$("company").options].some((o) => o.value === cid)) $("company").add(new Option(bc.company.name || `Firma #${cid}`, cid), 0);
+    $("company").value = cid;
+    $("companyHint").textContent = `Firma podle ${bc.code}.`;
+    await onCompanyChange();
+  }
+  if (bc.code) S.bcCodes[bc.id] = bc.code;
+  document.querySelectorAll(".bc-select").forEach((sel) => {
+    if (![...sel.options].some((o) => o.value === String(bc.id))) sel.add(new Option(`${bc.code} · ${bc.name}${bc.status && bc.status !== "B_ACTIVE" ? " (uzavřený)" : ""}`, bc.id));
+    sel.value = String(bc.id);
+  });
+  updateCodeButton();
+  if (S.info.mode === "compose" && $("lOnSend").checked) syncOnSend();
+}
+
+/** Psaní: nabídnout vložení čísla OP do předmětu (odpovědi se pak samy spárují). */
+function updateCodeButton() {
+  const btn = $("lCodeBtn");
+  const code = S.bcCodes[$("lBc").value];
+  btn.hidden = !(S.info?.compose && S.info.mode === "compose" && code && !String(S.info.subject || "").toUpperCase().includes(code));
+  if (!btn.hidden) btn.textContent = `Vložit ${code} do předmětu`;
+}
+
+async function insertCodeToSubject() {
+  const code = S.bcCodes[$("lBc").value];
+  if (!code) return;
+  try {
+    const subj = String((await RN.readItem()).subject || "").trim();
+    if (!subj.toUpperCase().includes(code)) {
+      const next = subj ? `${subj} [${code}]` : code;
+      await RN.setSubject(next);
+      S.info.subject = next;
+    }
+    $("lCodeBtn").hidden = true;
+    RN.status(`Číslo ${code} je v předmětu – odpovědi zákazníka půjdou k tomuto OP.`, "ok");
+  } catch (e) {
+    RN.status(e.message, "error");
+  }
+}
+
+// ============================== PŘEDÁNÍ ÚKOLU ==============================
+
+async function loadUsers() {
+  try {
+    const r = await RN.api("GET", "/users");
+    S.users = r.users;
+    const sel = $("tResolver");
+    const prev = sel.value;
+    sel.innerHTML = "";
+    sel.add(new Option("já", ""));
+    for (const u of r.users) if (u.personId !== r.me) sel.add(new Option(u.name, u.personId));
+    sel.value = prev;
+  } catch {
+    S.users = []; // bez práva číst uživatele – zůstane jen „já“
+  }
+}
+
+function onResolverChange() {
+  const other = !!$("tResolver").value;
+  $("tResolverHint").hidden = !other;
+  $("tSubmit").textContent = other ? "Předat kolegovi" : "Vytvořit úkol";
+  if (S.info?.mode === "read") {
+    const subj = RN.cleanSubject(S.info.subject);
+    const t = $("tTitle").value;
+    if (other && t === `Vyřídit: ${subj}`) $("tTitle").value = `Prosím vyřídit: ${subj}`;
+    if (!other && t === `Prosím vyřídit: ${subj}`) $("tTitle").value = `Vyřídit: ${subj}`;
   }
 }
 

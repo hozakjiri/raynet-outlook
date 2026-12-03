@@ -20,6 +20,7 @@ Doplněk pro Outlook (nový Outlook, Outlook na webu i klasický Outlook pro Win
 - **Připnutý panel** (📌) se při výběru jiného e-mailu sám načte znovu.
 - **Varování před duplicitním OP**: když má firma otevřený OP s podobným názvem, doplněk nabídne přidat e-mail k němu.
 - Dotazy do Raynetu při dohledání kontaktu běží souběžně.
+- **Číslo OP v e-mailu** (např. `OP-26-148` v předmětu nebo textu): doplněk OP najde, předvybere jeho firmu a OP a u čteného e-mailu otevře záložku **K OP**. Při psaní nabídne **vložit číslo OP do předmětu**, takže se odpovědi zákazníka samy spárují. Při odeslání (zvoleném i automatickém) jde e-mail s číslem OP k tomuto OP, i když adresát v Raynetu není.
 
 ### Akce
 
@@ -27,16 +28,16 @@ Doplněk pro Outlook (nový Outlook, Outlook na webu i klasický Outlook pro Win
 |---|---|---|
 | Čtení e-mailu | **Nový OP** | Založí obchodní případ (předmět, fáze, hodnota, termín, popis z e-mailu), přiloží .eml a založí e-mailovou aktivitu |
 | | **K OP** | Přidá e-mail k existujícímu OP (příloha .eml, e-mailová aktivita), volitelně **posune fázi OP** |
-| | **Úkol** | Úkol s termínem (rychlé volby Dnes / Zítra / Za 3 dny / Za týden), prioritou a vazbou na firmu a OP |
+| | **Úkol** | Úkol s termínem (rychlé volby Dnes / Zítra / Za 3 dny / Za týden), prioritou a vazbou na firmu a OP. **Předání kolegovi**: volba „Řeší“ (uživatelé Raynetu), do úkolu se vloží celý formátovaný e-mail a vybrané přílohy |
 | | **Schůzka** | Schůzka nebo telefonát v Raynetu; schůzku zároveň **otevře v kalendáři Outlooku** s pozvánkou kontaktu |
 | Psaní e-mailu | **Zalogovat** | Uloží psaný e-mail jako e-mailovou aktivitu k firmě, osobě a OP |
 | | Úkol, Schůzka | jako výše |
 | Schůzka v kalendáři | **Do Raynetu** | Uloží schůzku z Outlooku (čas, místo, účastníci, popis) do Raynetu s vazbou na firmu a OP. **Vazbu si pamatuje**, takže další uložení schůzku v Raynetu aktualizuje a nevytvoří duplicitu |
 | | Úkol | jako výše |
-| Psaní e-mailu | **Zalogovat při odeslání** | Zaškrtnutím se e-mail uloží do Raynetu až při odeslání (s konečným textem) k vybrané firmě/osobě/OP |
+| Psaní e-mailu | **Zalogovat při odeslání** | Zaškrtnutím se e-mail uloží do Raynetu až při odeslání (s konečným textem) k vybrané firmě/osobě/OP. Volitelně **připomínka „Ozvat se“** za 2 / 3 / 7 / 14 dní (úkol v 9:00) |
 | Odeslání (bez panelu) | automaticky | Volba v Nastavení: každý odeslaný e-mail známému zákazníkovi se uloží jako aktivita. Neznámým adresátům se nic nezakládá, interní e-maily se neukládají, odeslání se nikdy neblokuje |
 | Mobil (Outlook iOS/Android) | čtení e-mailu | Karta klienta, Nový OP, K OP, Úkol, Schůzka do Raynetu, Kalendář (bez exportu .eml a vytváření schůzky v kalendáři Outlooku) |
-| Všude | **Kalendář** | Moje schůzky, úkoly a telefonáty z Raynetu na 7, 14 nebo 30 dní. U každé položky tlačítko **📅 Do Outlooku**, které vytvoří předvyplněnou schůzku v kalendáři Outlooku |
+| Všude | **Kalendář** | Nahoře **úkoly po termínu** (✓ Hotovo / Zítra / + týden). Pod tím moje schůzky, úkoly a telefonáty z Raynetu na 7, 14 nebo 30 dní; úkoly jde rovnou dokončit nebo posunout, schůzky a telefonáty mají tlačítko **📅 Do Outlooku** |
 
 > Trvalé jednosměrné zobrazení celého Raynet kalendáře v Outlooku umí Raynet sám přes odběr internetového kalendáře (Raynet → Kalendář → Synchronizace s MS Outlook). Doplněk to doplňuje o opačný směr a o vazby na firmy a OP.
 
@@ -75,10 +76,14 @@ Odeslání e-mailu ──►  docs/src/launchevent.js (OnMessageSend) ──► 
 | `GET /api/agenda?from=&till=` | `activity?owner-id&scheduledFrom[GE/LE]` |
 | `POST /api/businesscase` | (`company`, `person`) → `PUT businessCase`, `fileUpload` + `attachment`, `PUT email` |
 | `POST /api/attach` | `fileUpload` + `attachment`, `PUT email`, `POST businessCase/{id}` (fáze) |
-| `POST /api/task` | `PUT task` |
+| `POST /api/task` | `PUT task` (`resolver` = kolega), `fileUpload` + `attachment/task` |
+| `GET /api/bcbycode?code=` | `businessCase?code=` |
+| `GET /api/users` | `userAccount` (seznam kolegů) |
+| `GET /api/overdue?today=` | `task?owner-id&deadline[LT]`, `task?personFilter&deadline[LT]` |
+| `POST /api/taskupdate` | `POST task/{id}` (`status: COMPLETED` / nový `deadline`) |
 | `POST /api/meeting` | `PUT meeting` / `PUT phonecall`, aktualizace `POST meeting/{id}` |
 | `POST /api/emaillog` | `PUT email` |
-| `POST /api/sendlog` | (odeslání e-mailu) `person`/`company` lookup → `PUT email` |
+| `POST /api/sendlog` | (odeslání e-mailu) číslo OP → `businessCase?code`, jinak `person`/`company` lookup → `PUT email`; připomínka → `PUT task` |
 
 ## Nasazení (GitHub Pages)
 
