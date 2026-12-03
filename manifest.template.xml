@@ -15,7 +15,6 @@
   <SupportUrl DefaultValue="https://www.technotrade.cz"/>
   <AppDomains>
     <AppDomain>{{ORIGIN}}</AppDomain>
-    <AppDomain>https://app.raynet.cz</AppDomain>
   </AppDomains>
   <Hosts>
     <Host Name="Mailbox"/>

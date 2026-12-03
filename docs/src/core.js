@@ -159,6 +159,50 @@ RN.getAttachmentFiles = async (attachments, warnings = []) => {
   return out;
 };
 
+/**
+ * Otevřít odkaz ve výchozím prohlížeči (tam je uživatel do Raynetu přihlášený).
+ * Odkaz s target=_blank by Outlook u domén z manifestu otevřel uvnitř doplňku.
+ */
+RN.openUrl = (url) => {
+  if (!url) return;
+  try {
+    if (Office.context.ui && typeof Office.context.ui.openBrowserWindow === "function") {
+      Office.context.ui.openBrowserWindow(url);
+      return;
+    }
+  } catch {
+    /* starší Outlook */
+  }
+  const w = window.open(url, "_blank", "noopener");
+  if (!w) location.href = url; // poslední možnost (mobil)
+};
+
+/** Zkopírovat text do schránky – v doplňcích spolehlivěji přes execCommand, pak Clipboard API. */
+RN.copyText = async (text) => {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(ta);
+  if (ok) return true;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 RN.fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " kB");
 
 RN.getEmlBase64 = () => {

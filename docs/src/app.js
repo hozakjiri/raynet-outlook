@@ -15,7 +15,18 @@ const TABS = {
 Office.onReady((info) => {
   if (info.host !== Office.HostType.Outlook) return RN.status("Doplněk běží pouze v Outlooku.", "error");
 
+  // Všechny odkazy ven (Raynet, …) otevírat ve výchozím prohlížeči, ne uvnitř doplňku
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest("a[href]");
+    if (!a) return;
+    const href = a.getAttribute("href");
+    if (!href || href === "#" || !/^https?:/i.test(href)) return;
+    e.preventDefault();
+    RN.openUrl(href);
+  });
+
   $("settings").addEventListener("submit", onSaveSettings);
+  $("sInstance").addEventListener("input", updateInstancePreview);
   $("btnSettings").addEventListener("click", () => showSettings(true));
   $("btnCancelSettings").addEventListener("click", showMain);
   $("btnBack").addEventListener("click", showMain);
@@ -86,6 +97,7 @@ function showSettings(canCancel) {
   $("sRole").value = s.role || "A_SUBSCRIBER";
   $("sAutoLog").checked = !!s.autoLogSent;
   $("btnCancelSettings").hidden = !canCancel;
+  updateInstancePreview();
   $("title").textContent = "Nastavení";
   for (const id of ["loading", "main", "done"]) $(id).hidden = true;
   $("settings").hidden = false;
@@ -134,6 +146,17 @@ async function onSaveSettings(ev) {
     btn.disabled = false;
     btn.textContent = "Uložit a ověřit připojení";
   }
+}
+
+function updateInstancePreview() {
+  const inst = parseInstance($("sInstance").value);
+  $("sInstancePreview").innerHTML = "";
+  if (inst)
+    $("sInstancePreview").append(
+      "Odkazy povedou do instance ",
+      RN.el("b", {}, inst),
+      ` – např. app.raynet.cz/${inst}/`,
+    );
 }
 
 /** Název instance z čehokoli, co uživatel vloží: „abc“, „app.raynet.cz/abc“, celá adresa stránky z Raynetu… */
@@ -1005,17 +1028,17 @@ function showDone(title, res, warnings, linkLabel) {
     $("doneCodeValue").textContent = label;
     $("doneCodeName").textContent = res.name || "";
     $("btnCopyCode").onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(label);
-        $("btnCopyCode").textContent = "✓ Zkopírováno";
-      } catch {
+      const ok = await RN.copyText(label);
+      if (ok) $("btnCopyCode").textContent = "✓ Zkopírováno";
+      else {
+        // nouzově: označit text, ať jde zkopírovat Ctrl+C
         const r = document.createRange();
         r.selectNodeContents($("doneCodeValue"));
         getSelection().removeAllRanges();
         getSelection().addRange(r);
-        $("btnCopyCode").textContent = "Označeno – Ctrl+C";
+        $("btnCopyCode").textContent = "Označeno – stiskněte Ctrl+C";
       }
-      setTimeout(() => ($("btnCopyCode").textContent = "Kopírovat"), 2500);
+      setTimeout(() => ($("btnCopyCode").textContent = "Kopírovat"), 3000);
     };
   }
   const report = $("report");
