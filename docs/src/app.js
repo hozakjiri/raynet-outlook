@@ -77,7 +77,7 @@ async function onSaveSettings(ev) {
   RN.status("");
   const s = {
     token: $("sToken").value.trim().replace(/^Authorization:\s*/i, "").replace(/^Bearer\s+/i, "").replace(/\s+/g, ""),
-    instance: $("sInstance").value.trim().toLowerCase().replace(/^https?:\/\/app\.raynet\.cz\//, "").replace(/\/.*$/, ""),
+    instance: parseInstance($("sInstance").value),
     user: $("sUser").value.trim(),
     key: $("sKey").value.trim(),
     rating: $("sRating").value,
@@ -115,6 +115,15 @@ async function onSaveSettings(ev) {
     btn.disabled = false;
     btn.textContent = "Uložit a ověřit připojení";
   }
+}
+
+/** Název instance z čehokoli, co uživatel vloží: „abc“, „app.raynet.cz/abc“, celá adresa stránky z Raynetu… */
+function parseInstance(v) {
+  let s = String(v || "").trim();
+  if (!s) return "";
+  const m = s.match(/raynet\.cz\/([^/?#\s]+)/i);
+  if (m) s = m[1];
+  return s.toLowerCase().replace(/[/?#].*$/, "");
 }
 
 // ============================== INIT ==============================
@@ -646,7 +655,7 @@ function submitBusinessCase(ev, force = false) {
       eml: await emlIfWanted("bcEml", warnings),
     };
     const res = await RN.api("POST", "/businesscase", body);
-    showDone("✓ Obchodní případ vytvořen", res, warnings, `Otevřít OP #${res.id}`);
+    showDone("✓ Obchodní případ vytvořen", res, warnings, `Otevřít ${res.code || "OP"} v Raynetu`);
   });
 }
 
@@ -666,7 +675,7 @@ function submitAttach(ev) {
       phaseId: $("atPhase").value || null,
       eml: await emlIfWanted("atEml", warnings),
     });
-    showDone("✓ E-mail přidán k obchodnímu případu", res, warnings, "Otevřít OP");
+    showDone("✓ E-mail přidán k obchodnímu případu", res, warnings, `Otevřít ${res.code || "OP"} v Raynetu`);
   });
 }
 
@@ -882,11 +891,33 @@ function showDone(title, res, warnings, linkLabel) {
     created: () => "nově založena",
   };
   $("doneTitle").textContent = title;
+  // Číslo obchodního případu – výrazně a s možností zkopírovat
+  const codeBox = $("doneCode");
+  codeBox.hidden = !(res.code || (res.id && /OP|obchodn/i.test(title)));
+  if (!codeBox.hidden) {
+    const label = res.code || `ID ${res.id}`;
+    $("doneCodeValue").textContent = label;
+    $("doneCodeName").textContent = res.name || "";
+    $("btnCopyCode").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(label);
+        $("btnCopyCode").textContent = "✓ Zkopírováno";
+      } catch {
+        const r = document.createRange();
+        r.selectNodeContents($("doneCodeValue"));
+        getSelection().removeAllRanges();
+        getSelection().addRange(r);
+        $("btnCopyCode").textContent = "Označeno – Ctrl+C";
+      }
+      setTimeout(() => ($("btnCopyCode").textContent = "Kopírovat"), 2500);
+    };
+  }
   const report = $("report");
   report.innerHTML = "";
   if (res.company) report.append(RN.el("li", {}, `Firma${res.company.name ? " " + res.company.name : ""}: ${label[res.company.action](res.company)}`));
   if (res.person) report.append(RN.el("li", {}, `Osoba${res.person.name ? " " + res.person.name : ""}: ${label[res.person.action](res.person)}`));
   $("doneLink").hidden = !res.url;
+  $("doneNoLink").hidden = !!res.url;
   if (res.url) {
     $("doneLink").href = res.url;
     $("doneLink").textContent = linkLabel + " ↗";

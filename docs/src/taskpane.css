@@ -165,3 +165,8 @@ body.mobile input, body.mobile select, body.mobile textarea { font-size: 16px; p
 body.mobile button { padding: 12px; font-size: 15px; }
 body.mobile #tabs button { font-size: 13px; padding: 9px 2px; }
 body.mobile .mini-list li { padding: 6px 0; font-size: 14px; }
+
+.code-box { border: 2px solid var(--black); border-radius: 6px; padding: 10px 12px; margin: 10px 0; background: #fff; }
+.code-label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--grey); }
+.code-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#doneCodeValue { font-size: 22px; font-weight: 700; color: var(--red); letter-spacing: .02em; user-select: all; }

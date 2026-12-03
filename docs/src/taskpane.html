@@ -29,9 +29,9 @@
     <textarea id="sToken" rows="3" spellcheck="false" autocomplete="off" placeholder="v2Fpe…  (bez slova Bearer)"></textarea>
     <div class="hint">Raynet → vaše jméno → Nastavení → Pro vývojáře → API klíče. Zkopírujte <b>Bearer token</b>. Token v sobě obsahuje instanci, váš login i klíč.</div>
 
-    <label for="sInstance">Název instance (pro odkazy do Raynetu)</label>
-    <input id="sInstance" type="text" placeholder="např. technotrade" autocomplete="off" />
-    <div class="hint">Technický název z adresy, např. <b>technotrade</b> z app.raynet.cz/<b>technotrade</b>/ – ne vaše jméno. Nepovinné.</div>
+    <label for="sInstance">Adresa vašeho Raynetu (pro odkazy „Otevřít v Raynetu“)</label>
+    <input id="sInstance" type="text" placeholder="vložte adresu z prohlížeče, např. https://app.raynet.cz/nazev/…" autocomplete="off" />
+    <div class="hint">Otevřete Raynet v prohlížeči, zkopírujte celou adresu z adresního řádku a vložte ji sem – doplněk si z ní vezme název instance (část za <b>app.raynet.cz/</b>). Nepovinné; bez něj nebudou fungovat jen odkazy.</div>
 
     <details>
       <summary>Přihlášení bez tokenu (e-mail + API klíč)</summary>
@@ -265,8 +265,14 @@
   <!-- ============================ VÝSLEDEK ============================ -->
   <section id="done" hidden>
     <div class="ok-title" id="doneTitle">✓ Hotovo</div>
+    <div id="doneCode" class="code-box" hidden>
+      <div class="code-label">Číslo obchodního případu</div>
+      <div class="code-row"><span id="doneCodeValue"></span><button id="btnCopyCode" type="button" class="secondary small">Kopírovat</button></div>
+      <div id="doneCodeName" class="muted"></div>
+    </div>
     <ul id="report" class="report"></ul>
     <p><a id="doneLink" href="#" target="_blank" rel="noopener" hidden>Otevřít v Raynetu ↗</a></p>
+    <p id="doneNoLink" class="hint" hidden>Odkaz do Raynetu se zobrazí, až v Nastavení (⚙) vyplníte adresu vašeho Raynetu.</p>
     <ul id="warnings" class="warnings"></ul>
     <button id="btnBack" type="button" class="secondary">Zpět na panel</button>
   </section>

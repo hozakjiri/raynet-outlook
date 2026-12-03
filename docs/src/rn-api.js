@@ -720,7 +720,8 @@
     await attachEml(rn, "businessCase", id, b.eml, warnings);
     if (b.createEmailActivity)
       await logEmail(rn, { ownerId, companyId, personId, businessCaseId: id, subject: b.emailSubject || b.name, body: b.emailBody || b.description, date: b.emailDate }, warnings);
-    return json(201, { id, url: rn.businessCaseUrl(id), ...report, warnings });
+    const code = await bcCode(rn, id);
+    return json(201, { id, code, name: b.name.trim(), url: rn.businessCaseUrl(id), ...report, warnings });
   });
   var attach = handler(async ({ request, rn }) => {
     const b = await request.json();
@@ -738,7 +739,8 @@
         warnings.push("F\xE1zi OP se nepoda\u0159ilo zm\u011Bnit: " + e.message);
       }
     }
-    return json(200, { id: bcId, url: rn.businessCaseUrl(bcId), warnings });
+    const detail = await rn.getBusinessCase(bcId).catch(() => null);
+    return json(200, { id: bcId, code: (detail == null ? void 0 : detail.code) || null, name: (detail == null ? void 0 : detail.name) || null, url: rn.businessCaseUrl(bcId), warnings });
   });
   var task = handler(async ({ request, context, rn }) => {
     var _a;
@@ -836,6 +838,14 @@
     }
     return json(200, { logged: false, reason: "\u017E\xE1dn\xFD zn\xE1m\xFD z\xE1kazn\xEDk mezi adres\xE1ty" });
   });
+  async function bcCode(rn, id) {
+    var _a;
+    try {
+      return ((_a = await rn.getBusinessCase(id)) == null ? void 0 : _a.code) || null;
+    } catch {
+      return null;
+    }
+  }
   function safeFileName(name) {
     const cleaned = String(name).replace(/[\\/:*?"<>|\r\n]+/g, "_").trim().slice(0, 120) || "email";
     return cleaned.toLowerCase().endsWith(".eml") ? cleaned : cleaned + ".eml";
