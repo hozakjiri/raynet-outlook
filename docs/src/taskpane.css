@@ -178,3 +178,8 @@ body.mobile .mini-list li { padding: 6px 0; font-size: 14px; }
 .badge.t-email { background: #e6e6e6; color: var(--black); }
 .ag-done a, .ag-done { text-decoration: line-through; color: var(--grey); }
 .ag-done .badge, .ag-done .muted { text-decoration: none; display: inline-block; }
+
+details.hint { margin-top: 8px; }
+details.hint summary { font-weight: 600; color: var(--black); }
+details.hint ol { padding-left: 18px; margin: 6px 0; }
+details.hint li { margin: 4px 0; }
