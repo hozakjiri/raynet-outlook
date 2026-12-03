@@ -689,7 +689,7 @@ async function emlIfWanted(checkbox, warnings) {
 
 const mailFields = (info = S.info) => ({
   emailSubject: info.subject,
-  emailBody: info.body.slice(0, 10000),
+  emailBody: info.body.slice(0, 40000),
   emailHtml: String(info.html || "").slice(0, 300000), // formátovaný text pro Raynet (vyčistí se v lib/html.js)
   emailDate: RN.toRaynet(info.date),
 });

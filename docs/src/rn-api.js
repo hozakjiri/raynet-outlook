@@ -667,6 +667,32 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     if (clean2 && clean2.replace(/<[^>]+>|&nbsp;|\s/g, "").length) return clean2;
     return textToHtml(String(text != null ? text : "").slice(0, maxTextLen));
   }
+  var ENTITIES = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'" };
+  function htmlToText(html) {
+    var _a;
+    const clean2 = (_a = sanitizeHtml(html)) != null ? _a : String(html != null ? html : "");
+    return clean2.replace(/<br>/gi, "\n").replace(/<li>/gi, "\n\u2022 ").replace(/<\/(p|div|h[1-6]|li|tr|table|blockquote|pre|ul|ol)>/gi, "\n").replace(/<hr>/gi, "\n").replace(/<\/t[dh]>/gi, "	").replace(/<[^>]+>/g, "").replace(/&(#\d+|#39|[a-z]+);/gi, (m, e) => {
+      var _a2;
+      return (_a2 = ENTITIES[e.toLowerCase()]) != null ? _a2 : e[0] === "#" ? String.fromCharCode(+e.slice(1)) : m;
+    });
+  }
+  var REPLY_HEADER = /^\s*\*?(Od|From|Da|Von|De|Fra|Från)\s*:\s*\*?\s*\S/i;
+  var SEPARATOR = "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500";
+  function emailActivityText({ text, html }, max = 3e4) {
+    let t = String(text != null ? text : "").trim() ? String(text) : htmlToText(html);
+    t = t.replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ").replace(/[ \t]+\n/g, "\n").replace(/^_{10,}$/gm, "").replace(/^-{3,}\s*(Original Message|Původní zpráva|Messaggio originale|Ursprüngliche Nachricht)\s*-{3,}$/gim, "");
+    const lines = t.split("\n");
+    const out = [];
+    lines.forEach((line, i) => {
+      if (i > 0 && REPLY_HEADER.test(line) && out.some((l) => l.trim())) {
+        while (out.length && !out[out.length - 1].trim()) out.pop();
+        out.push("", SEPARATOR);
+      }
+      out.push(line.replace(/^\s*\*(\w[^*]{0,30}:)\*/, "$1"));
+    });
+    t = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    return t.length > max ? t.slice(0, max) + "\n\n\u2026 (zkr\xE1ceno \u2013 cel\xFD e-mail je v Outlooku)" : t;
+  }
 
   // lib/handlers.js
   var MAX_TEXT = 1e4;
@@ -812,7 +838,8 @@ Content-Type: ${contentType || "application/octet-stream"}\r
         businessCase: businessCaseId || void 0,
         scheduledFrom: date || void 0,
         scheduledTill: date || void 0,
-        description: toRaynetHtml({ html, text: body })
+        // e-mail v Raynetu (přes API) HTML nezobrazuje → čistý text s řádky
+        description: emailActivityText({ text: body, html }) || void 0
       });
     } catch (e) {
       warnings.push("E-mailovou aktivitu se nepoda\u0159ilo vytvo\u0159it: " + e.message);
