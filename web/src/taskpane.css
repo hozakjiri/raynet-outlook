@@ -143,3 +143,11 @@ input[type="datetime-local"] { font-size: 12px; padding: 6px 4px; }
 
 /* Netlify (bezplatný tarif) zobrazuje vpravo dole plovoucí odznak – necháme pod obsahem volné místo */
 body { padding-bottom: 72px; }
+
+/* ARES výsledky + návrhy */
+.ares-list { border: 1px solid var(--line); border-radius: 4px; margin-top: 6px; max-height: 220px; overflow: auto; background: #fff; }
+.ares-item { display: block; width: 100%; text-align: left; margin: 0; padding: 6px 8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: #fff; color: var(--black); font-weight: 400; font-size: 12px; }
+.ares-item:hover { background: #fdf1f3; }
+.ares-item b { display: block; font-size: 13px; }
+.ares-item .in-rn { color: #1e7b34; font-weight: 600; }
+.row-ico .small { align-self: flex-end; }

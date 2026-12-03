@@ -86,13 +86,17 @@
 
       <div id="newCompany" class="box" hidden>
         <div class="badge new">Bude založena nová firma</div>
+        <label for="ncName">Název firmy *</label>
         <div class="row-ico">
-          <div><label for="ncIco">IČO</label><input id="ncIco" type="text" inputmode="numeric" maxlength="10" /></div>
-          <button id="btnAres" type="button" class="secondary small">Načíst z ARES</button>
+          <div><input id="ncName" type="text" /></div>
+          <button id="btnAresName" type="button" class="secondary small">Hledat v ARES</button>
         </div>
         <div id="aresHint" class="hint"></div>
-        <label for="ncName">Název firmy *</label>
-        <input id="ncName" type="text" />
+        <div id="aresList" class="ares-list" hidden></div>
+        <div class="row-ico">
+          <div><label for="ncIco">IČO</label><input id="ncIco" type="text" inputmode="numeric" maxlength="10" /></div>
+          <button id="btnAres" type="button" class="secondary small">Načíst podle IČO</button>
+        </div>
         <div class="grid">
           <div><label for="ncDic">DIČ</label><input id="ncDic" type="text" /></div>
           <div><label for="ncWww">Web</label><input id="ncWww" type="text" /></div>
@@ -103,13 +107,17 @@
           <div><label for="ncCity">Město</label><input id="ncCity" type="text" /></div>
           <div><label for="ncZip">PSČ</label><input id="ncZip" type="text" /></div>
         </div>
-        <div class="hint">Před založením se znovu ověří IČO, název a doména – existující firma se nezaloží podruhé.</div>
+        <div class="hint">Údaje z ARES jsou jen předvyplnění – všechna pole můžete před uložením přepsat. Před založením se znovu ověří IČO, název a doména, existující firma se nezaloží podruhé.</div>
       </div>
 
       <label class="sub">Osoba</label>
       <div id="personExisting" class="pill" hidden></div>
       <div id="personNew" hidden>
-        <label class="check"><input id="createPerson" type="checkbox" checked /> Založit osobu v Raynetu</label>
+        <div id="personPickWrap" hidden>
+          <div class="hint">Podle e-mailu nenalezena, ale v Raynetu jsou osoby se stejným jménem:</div>
+          <select id="personPick"></select>
+        </div>
+        <label class="check" id="createPersonWrap"><input id="createPerson" type="checkbox" checked /> Založit osobu v Raynetu</label>
         <div id="personGenericHint" class="hint" hidden>Společná schránka (např. orders@, info@) – osoba se nezakládá. Pokud chcete, zaškrtněte a vyplňte jméno konkrétního člověka.</div>
         <div id="personFields" class="box">
           <div class="grid">

@@ -169,7 +169,17 @@ RN.splitName = (displayName, email) => {
     return { first: first || "", last };
   }
   const parts = n.split(/\s+/);
-  return parts.length > 1 ? { first: parts.slice(0, -1).join(" "), last: parts.at(-1) } : { first: "", last: n };
+  if (parts.length < 2) return { first: "", last: n };
+  // Pořadí podle e-mailu: jan.crhonek@ → Jan Crhonek, i když Outlook ukazuje „Crhonek Jan“
+  const norm = (x) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const local = norm(String(email || "").split("@")[0]).split(/[._-]+/);
+  if (local.length >= 2) {
+    const iFirst = parts.findIndex((p) => norm(p) === local[0] || (local[0].length === 1 && norm(p)[0] === local[0]));
+    const iLast = parts.findIndex((p) => norm(p) === local.at(-1));
+    if (iFirst !== -1 && iLast !== -1 && iFirst !== iLast)
+      return { first: parts[iFirst], last: parts.filter((_, i) => i !== iFirst).join(" ") };
+  }
+  return { first: parts.slice(0, -1).join(" "), last: parts.at(-1) };
 };
 
 const pad = (n) => String(n).padStart(2, "0");

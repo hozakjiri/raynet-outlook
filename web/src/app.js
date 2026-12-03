@@ -24,6 +24,9 @@ Office.onReady((info) => {
   $("company").addEventListener("change", onCompanyChange);
   $("companySearch").addEventListener("input", RN.debounce(onCompanySearch, 350));
   $("btnAres").addEventListener("click", onAres);
+  $("btnAresName").addEventListener("click", onAresName);
+  $("ncName").addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), onAresName()));
+  $("personPick").addEventListener("change", onPersonPick);
   $("createPerson").addEventListener("change", (e) => {
     $("personFields").hidden = !e.target.checked;
     if (e.target.checked) $("personGenericHint").hidden = true;
@@ -222,13 +225,34 @@ async function loadApptLink() {
 
 async function loadContext(email) {
   RN.status("");
-  S.lookup = email ? await RN.api("GET", "/lookup?email=" + encodeURIComponent(email)) : { person: null, companies: [], domain: "", freemail: true, email: "" };
+  const who = S.info.external.find((p) => p.email === email);
+  S.lookup = email
+    ? await RN.api("GET", `/lookup?email=${encodeURIComponent(email)}&name=${encodeURIComponent(who?.name || "")}`)
+    : { person: null, companies: [], suggestions: [], personCandidates: [], domain: "", freemail: true, email: "" };
   const lk = S.lookup;
-  fillCompanies(lk.companies, true);
+  fillCompanies(lk.companies, true, lk.suggestions || []);
   prefillNewCompany(lk);
 
   // Osoba
-  const who = S.info.external.find((p) => p.email === email);
+  const cands = lk.person ? [] : lk.personCandidates || [];
+  $("personPickWrap").hidden = !cands.length;
+  $("personPick").innerHTML = "";
+  if (cands.length) {
+    for (const p of cands) $("personPick").add(new Option(`${p.name}${p.company ? " · " + p.company.name : ""}`, p.id));
+    $("personPick").add(new Option("➕ Je to někdo jiný – založit novou osobu", ""));
+    $("personPick").value = "";
+    // Jediná osoba se shodným jménem i příjmením → předvybrat (a její firmu, je-li mezi návrhy)
+    const norm = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/\s+/).sort().join(" ");
+    const exact = cands.filter((p) => norm(p.name) === norm(who?.name));
+    if (exact.length === 1) {
+      $("personPick").value = String(exact[0].id);
+      const cid = exact[0].company?.id;
+      if (cid && [...$("company").options].some((o) => o.value === String(cid))) {
+        $("company").value = String(cid);
+        $("companyHint").textContent = `Firma vybrána podle osoby ${exact[0].name} – zkontrolujte, případně změňte.`;
+      }
+    }
+  }
   $("personExisting").hidden = !lk.person;
   $("personNew").hidden = !!lk.person || !email;
   if (lk.person) {
@@ -244,31 +268,101 @@ async function loadContext(email) {
     $("createPerson").checked = !isGeneric;
     $("personFields").hidden = isGeneric;
     $("personGenericHint").hidden = !isGeneric;
+    onPersonPick();
   }
   await onCompanyChange();
 }
 
-function fillCompanies(companies, fromLookup) {
+function fillCompanies(companies, fromLookup, suggestions = []) {
   const sel = $("company");
   sel.innerHTML = "";
-  if (companies.length !== 1) sel.add(new Option("— vyberte firmu —", ""));
-  for (const c of companies) {
+  const label = (c) => {
     const extra = [c.city, c.regNumber ? "IČ " + c.regNumber : null].filter(Boolean).join(", ");
-    sel.add(new Option(extra ? `${c.name} (${extra})` : c.name, c.id));
+    return extra ? `${c.name} (${extra})` : c.name;
+  };
+  if (companies.length !== 1) sel.add(new Option("— vyberte firmu —", ""));
+  for (const c of companies) sel.add(new Option(label(c), c.id));
+  if (suggestions.length) {
+    const g = document.createElement("optgroup");
+    g.label = "Podobný název v Raynetu – je to některá z nich?";
+    for (const c of suggestions) g.append(new Option(label(c), c.id));
+    sel.append(g);
   }
   sel.add(new Option("➕ Založit novou firmu…", NEW));
   if (companies.length === 1) sel.value = String(companies[0].id);
-  else if (!companies.length && fromLookup && S.lookup?.email && !S.lookup.freemail) sel.value = NEW;
+  else if (!companies.length && !suggestions.length && fromLookup && S.lookup?.email && !S.lookup.freemail) sel.value = NEW;
 
   $("companyHint").textContent = fromLookup
     ? companies.length
       ? `V Raynetu – nalezeno podle ${[...new Set(companies.map((c) => c.matchedBy))].join(", ")}.`
-      : S.lookup?.email
-        ? "Firma kontaktu v Raynetu není – založte ji, nebo ji vyhledejte podle názvu."
-        : ""
+      : suggestions.length
+        ? `Podle e-mailu nenalezeno, ale v Raynetu ${suggestions.length === 1 ? "je firma" : suggestions.length < 5 ? `jsou ${suggestions.length} firmy` : `je ${suggestions.length} firem`} s podobným názvem – vyberte, pokud jde o tutéž, jinak založte novou.`
+        : S.lookup?.email
+          ? "Firma kontaktu v Raynetu není – založte ji (údaje najdete v ARES), nebo ji vyhledejte podle názvu."
+          : ""
     : companies.length
       ? `${companies.length} výsledků hledání.`
       : "Nic nenalezeno.";
+}
+
+function onPersonPick() {
+  const picked = !$("personPickWrap").hidden && $("personPick").value;
+  $("createPersonWrap").hidden = !!picked;
+  $("personFields").hidden = !!picked || !$("createPerson").checked;
+  if (picked) $("personGenericHint").hidden = true;
+}
+
+/** ARES: hledání podle názvu → seznam k výběru */
+async function onAresName() {
+  const q = $("ncName").value.trim();
+  const box = $("aresList");
+  box.innerHTML = "";
+  if (q.length < 3) {
+    $("aresHint").textContent = "Napište aspoň 3 znaky názvu (např. „Excalibur Army“).";
+    box.hidden = true;
+    return;
+  }
+  $("aresHint").textContent = "Hledám v ARES…";
+  try {
+    const list = await RN.api("GET", "/ares?name=" + encodeURIComponent(q));
+    $("aresHint").textContent = list.length ? "Vyberte firmu – údaje se předvyplní:" : "V ARES nic nenalezeno. Zkuste jiný tvar názvu (např. s mezerou nebo bez „s.r.o.“).";
+    box.hidden = !list.length;
+    for (const f of list) {
+      box.append(
+        RN.el(
+          "button",
+          { type: "button", class: "ares-item", onclick: () => applyAres(f) },
+          RN.el("b", {}, f.name),
+          `IČO ${f.regNumber}${f.taxNumber ? " · DIČ " + f.taxNumber : ""} · ${f.addressText || f.address?.city || ""}`,
+          f.existing ? RN.el("span", { class: "in-rn" }, " · už je v Raynetu") : null,
+        ),
+      );
+    }
+  } catch (e) {
+    $("aresHint").textContent = e.message;
+    box.hidden = true;
+  }
+}
+
+/** Předvyplnit novou firmu z ARES, nebo vybrat existující z Raynetu. */
+function applyAres(d) {
+  $("aresList").hidden = true;
+  if (d.existing) {
+    const sel = $("company");
+    if (![...sel.options].some((o) => o.value === String(d.existing.id)))
+      sel.add(new Option(`${d.existing.name} (IČ ${d.existing.regNumber})`, d.existing.id), 0);
+    sel.value = String(d.existing.id);
+    $("companyHint").textContent = `Firma s IČO ${d.regNumber} v Raynetu už existuje – použije se, nová se nezaloží.`;
+    $("aresHint").textContent = "";
+    return onCompanyChange();
+  }
+  $("ncName").value = d.name || "";
+  $("ncIco").value = d.regNumber || "";
+  $("ncDic").value = d.taxNumber || "";
+  $("ncStreet").value = d.address?.street || "";
+  $("ncCity").value = d.address?.city || "";
+  $("ncZip").value = d.address?.zipCode || "";
+  $("aresHint").textContent = "✓ Předvyplněno z ARES (v Raynetu zatím není). Údaje můžete upravit.";
 }
 
 async function onCompanyChange() {
@@ -333,6 +427,7 @@ async function onCompanySearch(ev) {
 function prefillNewCompany(lk) {
   for (const id of ["ncIco", "ncName", "ncDic", "ncWww", "ncStreet", "ncCity", "ncZip"]) $(id).value = "";
   $("aresHint").textContent = "";
+  $("aresList").hidden = true;
   if (lk.domain && !lk.freemail) {
     const base = lk.domain.split(".").slice(-2, -1)[0] || lk.domain;
     $("ncName").value = base.charAt(0).toUpperCase() + base.slice(1);
@@ -342,26 +437,10 @@ function prefillNewCompany(lk) {
 
 async function onAres() {
   const ico = $("ncIco").value.replace(/\s/g, "");
-  if (!ico) return ($("aresHint").textContent = "Zadejte IČO.");
+  if (!ico) return ($("aresHint").textContent = "Zadejte IČO, nebo hledejte podle názvu.");
   $("aresHint").textContent = "Načítám z ARES…";
   try {
-    const d = await RN.api("GET", "/ares?ico=" + encodeURIComponent(ico));
-    if (d.existing) {
-      const sel = $("company");
-      if (![...sel.options].some((o) => o.value === String(d.existing.id)))
-        sel.add(new Option(`${d.existing.name} (IČ ${d.existing.regNumber})`, d.existing.id), 0);
-      sel.value = String(d.existing.id);
-      $("companyHint").textContent = `Firma s IČO ${d.regNumber} v Raynetu už existuje – použije se.`;
-      $("aresHint").textContent = "";
-      return onCompanyChange();
-    }
-    $("ncName").value = d.name || "";
-    $("ncDic").value = d.taxNumber || "";
-    $("ncStreet").value = d.address?.street || "";
-    $("ncCity").value = d.address?.city || "";
-    $("ncZip").value = d.address?.zipCode || "";
-    $("ncIco").value = d.regNumber;
-    $("aresHint").textContent = "✓ Načteno z ARES, v Raynetu zatím není.";
+    applyAres(await RN.api("GET", "/ares?ico=" + encodeURIComponent(ico)));
   } catch (e) {
     $("aresHint").textContent = e.message;
   }
@@ -385,7 +464,10 @@ function ctxPayload({ requireCompany = false } = {}) {
   else if (requireCompany) throw new Error("Vyberte firmu, nebo zvolte „Založit novou firmu“.");
 
   const lk = S.lookup;
-  if (lk?.person) {
+  const picked = !$("personPickWrap").hidden && $("personPick").value;
+  if (picked) {
+    p.personId = Number(picked);
+  } else if (lk?.person) {
     // osobu přiřadíme jen pokud patří k vybrané firmě (nebo firma u osoby není známa)
     if (!lk.person.company || !p.companyId || lk.person.company.id === p.companyId) p.personId = lk.person.id;
   } else if (lk?.email && $("createPerson").checked) {
