@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Raynet pro Outlook</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <link rel="stylesheet" href="taskpane.css" />
+</head>
+<body>
+  <header>
+    <img src="../assets/icon-32.png" alt="" width="24" height="24" />
+    <h1 id="title">Raynet</h1>
+    <button id="btnSettings" type="button" class="icon" title="Nastavení" aria-label="Nastavení">⚙</button>
+  </header>
+
+  <div id="status" class="status" hidden></div>
+
+  <main id="loading">
+    <div class="spinner"></div>
+    <p id="loadingText">Načítám…</p>
+  </main>
+
+  <!-- ============================ NASTAVENÍ ============================ -->
+  <form id="settings" hidden novalidate>
+    <p class="hint">Údaje se uloží jen do vaší poštovní schránky. Doplněk je posílá pouze do Raynetu.</p>
+
+    <label for="sToken">Raynet API token *</label>
+    <textarea id="sToken" rows="3" spellcheck="false" autocomplete="off" placeholder="v2Fpe…  (bez slova Bearer)"></textarea>
+    <div class="hint">Raynet → vaše jméno → Nastavení → Pro vývojáře → API klíče. Zkopírujte <b>Bearer token</b>. Token v sobě obsahuje instanci, váš login i klíč.</div>
+
+    <label for="sInstance">Název instance (pro odkazy do Raynetu)</label>
+    <input id="sInstance" type="text" placeholder="např. technotrade" autocomplete="off" />
+    <div class="hint">Část adresy za app.raynet.cz/ – vaše jméno → O aplikaci Raynet CRM.</div>
+
+    <details>
+      <summary>Přihlášení bez tokenu (e-mail + API klíč)</summary>
+      <label for="sUser">Přihlašovací e-mail do Raynetu</label>
+      <input id="sUser" type="email" autocomplete="username" />
+      <label for="sKey">API klíč</label>
+      <input id="sKey" type="password" autocomplete="off" placeholder="crm-…" />
+      <div class="hint">Použije se, jen když token není vyplněný. Pak je povinný i název instance.</div>
+    </details>
+
+    <details>
+      <summary>Výchozí hodnoty nově zakládaných firem</summary>
+      <div class="grid3">
+        <div><label for="sRating">Rating</label>
+          <select id="sRating"><option>A</option><option selected>B</option><option>C</option></select></div>
+        <div><label for="sState">Stav</label>
+          <select id="sState">
+            <option value="A_POTENTIAL" selected>Potenciální</option>
+            <option value="B_ACTUAL">Aktuální</option>
+            <option value="C_DEFERRED">Odložený</option>
+          </select></div>
+        <div><label for="sRole">Vztah</label>
+          <select id="sRole">
+            <option value="A_SUBSCRIBER" selected>Odběratel</option>
+            <option value="B_PARTNER">Partner</option>
+            <option value="C_SUPPLIER">Dodavatel</option>
+          </select></div>
+      </div>
+    </details>
+
+    <button id="btnSaveSettings" type="submit">Uložit a ověřit připojení</button>
+    <button id="btnCancelSettings" type="button" class="secondary" hidden>Zpět</button>
+  </form>
+
+  <!-- ============================ HLAVNÍ PANEL ============================ -->
+  <div id="main" hidden>
+
+    <!-- KARTA KLIENTA (kontext pro všechny akce) -->
+    <section id="ctx">
+      <div class="row-between">
+        <h2>Klient</h2>
+        <a id="ctxCompanyLink" class="small-link" target="_blank" rel="noopener" hidden>Otevřít v Raynetu ↗</a>
+      </div>
+
+      <label for="who" class="sub">Kontakt z e-mailu / schůzky</label>
+      <select id="who"></select>
+
+      <label for="company" class="sub">Firma</label>
+      <select id="company"></select>
+      <div id="companyHint" class="hint"></div>
+      <input id="companySearch" type="search" placeholder="Hledat firmu v Raynetu podle názvu…" class="mt" />
+
+      <div id="newCompany" class="box" hidden>
+        <div class="badge new">Bude založena nová firma</div>
+        <div class="row-ico">
+          <div><label for="ncIco">IČO</label><input id="ncIco" type="text" inputmode="numeric" maxlength="10" /></div>
+          <button id="btnAres" type="button" class="secondary small">Načíst z ARES</button>
+        </div>
+        <div id="aresHint" class="hint"></div>
+        <label for="ncName">Název firmy *</label>
+        <input id="ncName" type="text" />
+        <div class="grid">
+          <div><label for="ncDic">DIČ</label><input id="ncDic" type="text" /></div>
+          <div><label for="ncWww">Web</label><input id="ncWww" type="text" /></div>
+        </div>
+        <label for="ncStreet">Ulice</label>
+        <input id="ncStreet" type="text" />
+        <div class="grid">
+          <div><label for="ncCity">Město</label><input id="ncCity" type="text" /></div>
+          <div><label for="ncZip">PSČ</label><input id="ncZip" type="text" /></div>
+        </div>
+        <div class="hint">Před založením se znovu ověří IČO, název a doména – existující firma se nezaloží podruhé.</div>
+      </div>
+
+      <label class="sub">Osoba</label>
+      <div id="personExisting" class="pill" hidden></div>
+      <div id="personNew" hidden>
+        <label class="check"><input id="createPerson" type="checkbox" checked /> Založit osobu v Raynetu</label>
+        <div id="personFields" class="box">
+          <div class="grid">
+            <div><label for="npFirst">Jméno</label><input id="npFirst" type="text" /></div>
+            <div><label for="npLast">Příjmení *</label><input id="npLast" type="text" /></div>
+          </div>
+          <label for="npEmail">E-mail</label>
+          <input id="npEmail" type="email" />
+          <div class="grid">
+            <div><label for="npPhone">Telefon</label><input id="npPhone" type="text" /></div>
+            <div><label for="npPosition">Pozice</label><input id="npPosition" type="text" placeholder="kontakt" /></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="clientInfo" hidden>
+        <div class="mini-title">Otevřené obchodní případy</div>
+        <ul id="clientBcs" class="mini-list"></ul>
+        <div class="mini-title">Nadcházející aktivity</div>
+        <ul id="clientUpcoming" class="mini-list"></ul>
+        <div class="mini-title">Poslední aktivity</div>
+        <ul id="clientRecent" class="mini-list"></ul>
+      </div>
+    </section>
+
+    <!-- ZÁLOŽKY AKCÍ -->
+    <nav id="tabs" role="tablist"></nav>
+
+    <!-- Nový OP -->
+    <form id="vBc" class="view" hidden novalidate>
+      <label for="bcName">Předmět OP *</label>
+      <input id="bcName" type="text" maxlength="255" />
+      <label for="bcPhase">Fáze</label>
+      <select id="bcPhase" class="phase-select"></select>
+      <div class="grid">
+        <div><label for="bcValue">Odhad. hodnota (Kč)</label><input id="bcValue" type="number" min="0" step="1000" /></div>
+        <div><label for="bcEnd">Předpokl. uzavření</label><input id="bcEnd" type="date" /></div>
+      </div>
+      <label for="bcDesc">Popis</label>
+      <textarea id="bcDesc" rows="6"></textarea>
+      <fieldset class="read-only-mail">
+        <label class="check"><input id="bcEml" type="checkbox" checked /> Přiložit e-mail (.eml vč. příloh)</label>
+        <label class="check"><input id="bcActivity" type="checkbox" checked /> Založit e-mailovou aktivitu</label>
+      </fieldset>
+      <button type="submit">Vytvořit obchodní případ</button>
+    </form>
+
+    <!-- K existujícímu OP -->
+    <form id="vAttach" class="view" hidden novalidate>
+      <label for="atBc">Obchodní případ *</label>
+      <select id="atBc" class="bc-select" data-required="1"></select>
+      <div class="hint">Zobrazují se otevřené OP vybrané firmy.</div>
+      <fieldset>
+        <label class="check"><input id="atEml" type="checkbox" checked /> Přiložit e-mail (.eml vč. příloh)</label>
+        <label class="check"><input id="atActivity" type="checkbox" checked /> Založit e-mailovou aktivitu k OP</label>
+      </fieldset>
+      <label for="atPhase">Posunout fázi OP</label>
+      <select id="atPhase" class="phase-select" data-empty="— neměnit —"></select>
+      <button type="submit">Přidat k obchodnímu případu</button>
+    </form>
+
+    <!-- Úkol -->
+    <form id="vTask" class="view" hidden novalidate>
+      <label for="tTitle">Úkol *</label>
+      <input id="tTitle" type="text" maxlength="255" />
+      <div class="grid">
+        <div><label for="tDeadline">Termín *</label><input id="tDeadline" type="datetime-local" /></div>
+        <div><label for="tPriority">Priorita</label>
+          <select id="tPriority"><option value="MINOR">Nízká</option><option value="DEFAULT" selected>Normální</option><option value="CRITICAL">Vysoká</option></select></div>
+      </div>
+      <div class="quick">
+        <button type="button" class="chip" data-days="0">Dnes</button>
+        <button type="button" class="chip" data-days="1">Zítra</button>
+        <button type="button" class="chip" data-days="3">Za 3 dny</button>
+        <button type="button" class="chip" data-days="7">Za týden</button>
+      </div>
+      <label for="tBc">Obchodní případ</label>
+      <select id="tBc" class="bc-select"></select>
+      <label for="tDesc">Popis</label>
+      <textarea id="tDesc" rows="5"></textarea>
+      <button type="submit">Vytvořit úkol</button>
+    </form>
+
+    <!-- Schůzka / telefonát -->
+    <form id="vMeeting" class="view" hidden novalidate>
+      <div id="mLinked" class="pill ok-pill" hidden></div>
+      <div class="seg">
+        <label><input type="radio" name="mKind" value="meeting" checked /> Schůzka</label>
+        <label><input type="radio" name="mKind" value="phonecall" /> Telefonát</label>
+      </div>
+      <label for="mTitle">Název *</label>
+      <input id="mTitle" type="text" maxlength="255" />
+      <div class="grid">
+        <div><label for="mFrom">Začátek *</label><input id="mFrom" type="datetime-local" /></div>
+        <div><label for="mTill">Konec</label><input id="mTill" type="datetime-local" /></div>
+      </div>
+      <label for="mPlace">Místo</label>
+      <input id="mPlace" type="text" />
+      <label for="mBc">Obchodní případ</label>
+      <select id="mBc" class="bc-select"></select>
+      <label for="mDesc">Popis</label>
+      <textarea id="mDesc" rows="5"></textarea>
+      <label class="check" id="mOutlookWrap"><input id="mOutlook" type="checkbox" checked /> Vytvořit i v kalendáři Outlooku (s pozvánkou kontaktu)</label>
+      <button type="submit" id="mSubmit">Uložit do Raynetu</button>
+    </form>
+
+    <!-- Zalogovat e-mail (psaní) -->
+    <form id="vLog" class="view" hidden novalidate>
+      <p class="hint">Uloží e-mail tak, jak je teď napsaný, jako e-mailovou aktivitu k vybrané firmě, osobě a OP.</p>
+      <label for="lBc">Obchodní případ</label>
+      <select id="lBc" class="bc-select"></select>
+      <label for="lPreview">Náhled</label>
+      <textarea id="lPreview" rows="7" readonly></textarea>
+      <button type="submit">Zalogovat do Raynetu</button>
+    </form>
+
+    <!-- Kalendář -->
+    <section id="vAgenda" class="view" hidden>
+      <div class="row-between">
+        <div class="seg">
+          <label><input type="radio" name="aRange" value="7" /> 7 dní</label>
+          <label><input type="radio" name="aRange" value="14" checked /> 14 dní</label>
+          <label><input type="radio" name="aRange" value="30" /> 30 dní</label>
+        </div>
+        <button id="aRefresh" type="button" class="icon" title="Obnovit">⟳</button>
+      </div>
+      <div id="agendaList"></div>
+      <p class="hint">„Do Outlooku“ otevře nový záznam v kalendáři předvyplněný údaji z Raynetu. Pro trvalé zobrazení celého Raynet kalendáře v Outlooku si můžete přidat jeho internetový kalendář (Raynet → Kalendář → Synchronizace).</p>
+    </section>
+  </div>
+
+  <!-- ============================ VÝSLEDEK ============================ -->
+  <section id="done" hidden>
+    <div class="ok-title" id="doneTitle">✓ Hotovo</div>
+    <ul id="report" class="report"></ul>
+    <p><a id="doneLink" href="#" target="_blank" rel="noopener" hidden>Otevřít v Raynetu ↗</a></p>
+    <ul id="warnings" class="warnings"></ul>
+    <button id="btnBack" type="button" class="secondary">Zpět na panel</button>
+  </section>
+
+  <script src="core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

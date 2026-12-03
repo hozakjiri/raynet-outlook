@@ -1,0 +1,656 @@
+/* global Office, RN */
+"use strict";
+// Obrazovky a akce doplňku. Jádro (API, čtení položky, pomocníci) je v core.js.
+
+const $ = RN.$;
+const NEW = "__new__";
+const S = { info: null, config: null, lookup: null, client: null, tab: null, apptLinkId: null, agendaLoaded: false };
+
+const TABS = {
+  read: [["vBc", "Nový OP"], ["vAttach", "K OP"], ["vTask", "Úkol"], ["vMeeting", "Schůzka"], ["vAgenda", "Kalendář"]],
+  compose: [["vLog", "Zalogovat"], ["vTask", "Úkol"], ["vMeeting", "Schůzka"], ["vAgenda", "Kalendář"]],
+  appointment: [["vMeeting", "Do Raynetu"], ["vTask", "Úkol"], ["vAgenda", "Kalendář"]],
+};
+
+Office.onReady((info) => {
+  if (info.host !== Office.HostType.Outlook) return RN.status("Doplněk běží pouze v Outlooku.", "error");
+
+  $("settings").addEventListener("submit", onSaveSettings);
+  $("btnSettings").addEventListener("click", () => showSettings(true));
+  $("btnCancelSettings").addEventListener("click", showMain);
+  $("btnBack").addEventListener("click", showMain);
+
+  $("who").addEventListener("change", () => loadContext($("who").value));
+  $("company").addEventListener("change", onCompanyChange);
+  $("companySearch").addEventListener("input", RN.debounce(onCompanySearch, 350));
+  $("btnAres").addEventListener("click", onAres);
+  $("createPerson").addEventListener("change", (e) => ($("personFields").hidden = !e.target.checked));
+
+  $("vBc").addEventListener("submit", submitBusinessCase);
+  $("vAttach").addEventListener("submit", submitAttach);
+  $("vTask").addEventListener("submit", submitTask);
+  $("vMeeting").addEventListener("submit", submitMeeting);
+  $("vLog").addEventListener("submit", submitLog);
+  $("aRefresh").addEventListener("click", loadAgenda);
+  document.querySelectorAll('input[name="aRange"]').forEach((r) => r.addEventListener("change", loadAgenda));
+  document.querySelectorAll('input[name="mKind"]').forEach((r) => r.addEventListener("change", onKindChange));
+  document.querySelectorAll("#vTask .chip").forEach((b) =>
+    b.addEventListener("click", () => ($("tDeadline").value = RN.toLocalInput(daysFromNow(Number(b.dataset.days), 9)))),
+  );
+
+  RN.settings = RN.loadSettings();
+  if (!RN.settings) showSettings(false);
+  else init().catch(fail);
+});
+
+// ============================== NASTAVENÍ ==============================
+
+function showSettings(canCancel) {
+  RN.status("");
+  const s = RN.settings || {};
+  $("sToken").value = s.token || "";
+  $("sInstance").value = s.instance || "";
+  $("sUser").value = s.user || "";
+  $("sKey").value = s.key || "";
+  $("sRating").value = s.rating || "B";
+  $("sState").value = s.state || "A_POTENTIAL";
+  $("sRole").value = s.role || "A_SUBSCRIBER";
+  $("btnCancelSettings").hidden = !canCancel;
+  $("title").textContent = "Nastavení";
+  for (const id of ["loading", "main", "done"]) $(id).hidden = true;
+  $("settings").hidden = false;
+}
+
+async function onSaveSettings(ev) {
+  ev.preventDefault();
+  RN.status("");
+  const s = {
+    token: $("sToken").value.trim().replace(/^Authorization:\s*/i, "").replace(/^Bearer\s+/i, "").replace(/\s+/g, ""),
+    instance: $("sInstance").value.trim().toLowerCase().replace(/^https?:\/\/app\.raynet\.cz\//, "").replace(/\/.*$/, ""),
+    user: $("sUser").value.trim(),
+    key: $("sKey").value.trim(),
+    rating: $("sRating").value,
+    state: $("sState").value,
+    role: $("sRole").value,
+  };
+  if (!s.token && !(s.instance && s.user && s.key))
+    return RN.status("Vložte API token, nebo vyplňte instanci, e-mail a API klíč.", "error");
+
+  const btn = $("btnSaveSettings");
+  btn.disabled = true;
+  btn.textContent = "Ověřuji…";
+  try {
+    const cfg = await RN.api("GET", "/config", null, s);
+    if (!cfg.ownerId) throw new Error(`Uživatel ${cfg.user} v Raynetu nenalezen.`);
+    await RN.saveSettings(s);
+    const first = !RN.settings;
+    RN.settings = s;
+    if (first) {
+      $("settings").hidden = true;
+      await init();
+    } else location.reload();
+  } catch (e) {
+    RN.status(e.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Uložit a ověřit připojení";
+  }
+}
+
+// ============================== INIT ==============================
+
+async function init() {
+  loading("Načítám položku a Raynet…");
+  S.info = await RN.readItem();
+  S.config = await RN.api("GET", "/config");
+  if (!RN.settings.instance && S.config.instance) RN.settings.instance = S.config.instance;
+
+  fillPhaseSelects();
+  buildWho();
+  buildTabs();
+  prefillViews();
+  if (S.info.mode === "appointment") await loadApptLink();
+
+  await loadContext($("who").value);
+  $("loading").hidden = true;
+  showMain();
+}
+
+function loading(text) {
+  for (const id of ["settings", "main", "done"]) $(id).hidden = true;
+  $("loadingText").textContent = text;
+  $("loading").hidden = false;
+}
+
+function showMain() {
+  RN.status("");
+  $("title").textContent = { read: "Raynet – e-mail", compose: "Raynet – psaní", appointment: "Raynet – schůzka" }[S.info?.mode] || "Raynet";
+  for (const id of ["settings", "done", "loading"]) $(id).hidden = true;
+  $("main").hidden = false;
+}
+
+function fillPhaseSelects() {
+  document.querySelectorAll(".phase-select").forEach((sel) => {
+    sel.innerHTML = "";
+    if (sel.dataset.empty) sel.add(new Option(sel.dataset.empty, ""));
+    for (const p of S.config.phases) sel.add(new Option(p.probability != null ? `${p.name} (${p.probability} %)` : p.name, p.id));
+  });
+}
+
+function buildWho() {
+  const sel = $("who");
+  sel.innerHTML = "";
+  for (const p of S.info.external) sel.add(new Option(`${p.name ? p.name + " – " : ""}${p.email} (${p.role})`, p.email));
+  sel.add(new Option("— bez kontaktu (vyberu firmu ručně) —", ""));
+  sel.value = S.info.external[0]?.email || "";
+}
+
+function buildTabs() {
+  const nav = $("tabs");
+  nav.innerHTML = "";
+  for (const [id, label] of TABS[S.info.mode]) {
+    nav.append(RN.el("button", { type: "button", role: "tab", "data-view": id, onclick: () => switchTab(id) }, label));
+  }
+  switchTab(TABS[S.info.mode][0][0]);
+}
+
+function switchTab(id) {
+  S.tab = id;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === id));
+  document.querySelectorAll(".view").forEach((v) => (v.hidden = v.id !== id));
+  $("ctx").hidden = id === "vAgenda";
+  RN.status("");
+  if (id === "vAgenda" && !S.agendaLoaded) loadAgenda();
+}
+
+function prefillViews() {
+  const i = S.info;
+  const subj = RN.cleanSubject(i.subject);
+  const mailText = RN.mailHeader(i) + "\n\n" + RN.trimBody(i.body);
+
+  // Nový OP
+  $("bcName").value = subj;
+  $("bcDesc").value = mailText;
+
+  // Úkol
+  $("tTitle").value = i.mode === "read" ? `Vyřídit: ${subj}` : subj;
+  $("tDeadline").value = RN.toLocalInput(daysFromNow(1, 9));
+  $("tDesc").value = i.mode === "appointment" ? RN.trimBody(i.body, 1500) : RN.mailHeader(i) + "\n\n" + RN.trimBody(i.body, 1500);
+
+  // Schůzka
+  if (i.mode === "appointment") {
+    $("mTitle").value = i.subject;
+    $("mFrom").value = RN.toLocalInput(i.start);
+    $("mTill").value = RN.toLocalInput(i.end);
+    $("mPlace").value = i.location;
+    $("mDesc").value = RN.trimBody(i.body, 3000);
+    $("mOutlookWrap").hidden = true;
+    $("mOutlook").checked = false;
+  } else {
+    const start = daysFromNow(1, 10);
+    $("mTitle").value = subj ? `Schůzka: ${subj}` : "Schůzka";
+    $("mFrom").value = RN.toLocalInput(start);
+    $("mTill").value = RN.toLocalInput(new Date(start.getTime() + 3600e3));
+    $("mDesc").value = RN.mailHeader(i);
+  }
+
+  // Zalogovat (psaní)
+  $("lPreview").value = `Předmět: ${i.subject}\n\n${RN.trimBody(i.body, 3000)}`;
+}
+
+async function loadApptLink() {
+  S.apptLinkId = await RN.getCustomProp("raynetMeetingId");
+  if (S.apptLinkId) {
+    $("mLinked").hidden = false;
+    $("mLinked").textContent = `Propojeno se schůzkou v Raynetu #${S.apptLinkId} – uložení ji aktualizuje.`;
+    $("mSubmit").textContent = "Aktualizovat v Raynetu";
+  }
+}
+
+// ============================== KONTEXT: FIRMA / OSOBA / OP ==============================
+
+async function loadContext(email) {
+  RN.status("");
+  S.lookup = email ? await RN.api("GET", "/lookup?email=" + encodeURIComponent(email)) : { person: null, companies: [], domain: "", freemail: true, email: "" };
+  const lk = S.lookup;
+  fillCompanies(lk.companies, true);
+  prefillNewCompany(lk);
+
+  // Osoba
+  const who = S.info.external.find((p) => p.email === email);
+  $("personExisting").hidden = !lk.person;
+  $("personNew").hidden = !!lk.person || !email;
+  if (lk.person) {
+    $("personExisting").textContent = `✓ ${lk.person.name}${lk.person.company ? " · " + lk.person.company.name : ""} (v Raynetu)`;
+  } else if (email) {
+    const { first, last } = RN.splitName(who?.name, email);
+    $("npFirst").value = first;
+    $("npLast").value = last;
+    $("npEmail").value = email;
+  }
+  await onCompanyChange();
+}
+
+function fillCompanies(companies, fromLookup) {
+  const sel = $("company");
+  sel.innerHTML = "";
+  if (companies.length !== 1) sel.add(new Option("— vyberte firmu —", ""));
+  for (const c of companies) {
+    const extra = [c.city, c.regNumber ? "IČ " + c.regNumber : null].filter(Boolean).join(", ");
+    sel.add(new Option(extra ? `${c.name} (${extra})` : c.name, c.id));
+  }
+  sel.add(new Option("➕ Založit novou firmu…", NEW));
+  if (companies.length === 1) sel.value = String(companies[0].id);
+  else if (!companies.length && fromLookup && S.lookup?.email && !S.lookup.freemail) sel.value = NEW;
+
+  $("companyHint").textContent = fromLookup
+    ? companies.length
+      ? `V Raynetu – nalezeno podle ${[...new Set(companies.map((c) => c.matchedBy))].join(", ")}.`
+      : S.lookup?.email
+        ? "Firma kontaktu v Raynetu není – založte ji, nebo ji vyhledejte podle názvu."
+        : ""
+    : companies.length
+      ? `${companies.length} výsledků hledání.`
+      : "Nic nenalezeno.";
+}
+
+async function onCompanyChange() {
+  const v = $("company").value;
+  $("newCompany").hidden = v !== NEW;
+  S.client = null;
+  $("ctxCompanyLink").hidden = true;
+  $("clientInfo").hidden = true;
+  fillBcSelects([]);
+  if (!v || v === NEW) return;
+  try {
+    S.client = await RN.api("GET", `/client?companyId=${v}&now=${encodeURIComponent(RN.toRaynet(new Date()))}`);
+    renderClient();
+  } catch (e) {
+    RN.status(e.message, "error");
+  }
+}
+
+function renderClient() {
+  const c = S.client;
+  if (c.companyUrl) {
+    $("ctxCompanyLink").href = c.companyUrl;
+    $("ctxCompanyLink").hidden = false;
+  }
+  const li = (main, sub, url) =>
+    RN.el("li", {}, url ? RN.el("a", { href: url, target: "_blank", rel: "noopener" }, main) : main, sub ? RN.el("span", { class: "muted" }, " · " + sub) : null);
+  const fill = (id, items, map, empty) => {
+    const ul = $(id);
+    ul.innerHTML = "";
+    if (!items.length) ul.append(RN.el("li", { class: "muted" }, empty));
+    items.forEach((x) => ul.append(map(x)));
+  };
+  fill("clientBcs", c.businessCases, (b) => li(b.name, [b.phase, RN.fmtMoney(b.totalAmount)].filter(Boolean).join(", "), b.url), "žádné");
+  fill("clientUpcoming", c.upcoming.slice(0, 4), (a) => li(`${a.typeLabel}: ${a.title}`, RN.fmtDate(RN.fromRaynet(a.scheduledFrom))), "žádné");
+  fill("clientRecent", c.recent.slice(0, 3), (a) => li(`${a.typeLabel}: ${a.title}`, RN.fmtDate(RN.fromRaynet(a.scheduledFrom))), "žádné");
+  $("clientInfo").hidden = false;
+  fillBcSelects(c.businessCases);
+}
+
+function fillBcSelects(bcs) {
+  document.querySelectorAll(".bc-select").forEach((sel) => {
+    const prev = sel.value;
+    sel.innerHTML = "";
+    sel.add(new Option(sel.dataset.required ? (bcs.length ? "— vyberte OP —" : "— firma nemá otevřené OP —") : "— bez OP —", ""));
+    for (const b of bcs) sel.add(new Option(`${b.code ? b.code + " · " : ""}${b.name}${b.phase ? " (" + b.phase + ")" : ""}`, b.id));
+    if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+    else if (sel.dataset.required && bcs.length === 1) sel.value = String(bcs[0].id);
+  });
+}
+
+async function onCompanySearch(ev) {
+  const q = ev.target.value.trim();
+  if (q.length < 2) return;
+  try {
+    fillCompanies(await RN.api("GET", "/companies?q=" + encodeURIComponent(q)), false);
+    await onCompanyChange();
+  } catch (e) {
+    RN.status(e.message, "error");
+  }
+}
+
+function prefillNewCompany(lk) {
+  for (const id of ["ncIco", "ncName", "ncDic", "ncWww", "ncStreet", "ncCity", "ncZip"]) $(id).value = "";
+  $("aresHint").textContent = "";
+  if (lk.domain && !lk.freemail) {
+    const base = lk.domain.split(".").slice(-2, -1)[0] || lk.domain;
+    $("ncName").value = base.charAt(0).toUpperCase() + base.slice(1);
+    $("ncWww").value = "www." + lk.domain;
+  }
+}
+
+async function onAres() {
+  const ico = $("ncIco").value.replace(/\s/g, "");
+  if (!ico) return ($("aresHint").textContent = "Zadejte IČO.");
+  $("aresHint").textContent = "Načítám z ARES…";
+  try {
+    const d = await RN.api("GET", "/ares?ico=" + encodeURIComponent(ico));
+    if (d.existing) {
+      const sel = $("company");
+      if (![...sel.options].some((o) => o.value === String(d.existing.id)))
+        sel.add(new Option(`${d.existing.name} (IČ ${d.existing.regNumber})`, d.existing.id), 0);
+      sel.value = String(d.existing.id);
+      $("companyHint").textContent = `Firma s IČO ${d.regNumber} v Raynetu už existuje – použije se.`;
+      $("aresHint").textContent = "";
+      return onCompanyChange();
+    }
+    $("ncName").value = d.name || "";
+    $("ncDic").value = d.taxNumber || "";
+    $("ncStreet").value = d.address?.street || "";
+    $("ncCity").value = d.address?.city || "";
+    $("ncZip").value = d.address?.zipCode || "";
+    $("ncIco").value = d.regNumber;
+    $("aresHint").textContent = "✓ Načteno z ARES, v Raynetu zatím není.";
+  } catch (e) {
+    $("aresHint").textContent = e.message;
+  }
+}
+
+/** Firma + osoba pro odeslání na server (server je případně založí, pokud neexistují). */
+function ctxPayload({ requireCompany = false } = {}) {
+  const v = $("company").value;
+  const s = RN.settings;
+  const p = { companyDefaults: { rating: s.rating, state: s.state, role: s.role } };
+  if (v === NEW) {
+    if (!$("ncName").value.trim()) throw new Error("Vyplňte název nové firmy.");
+    p.newCompany = {
+      name: $("ncName").value.trim(),
+      regNumber: $("ncIco").value.replace(/\s/g, "") || null,
+      taxNumber: $("ncDic").value.trim() || null,
+      www: $("ncWww").value.trim() || null,
+      address: { street: $("ncStreet").value.trim() || null, city: $("ncCity").value.trim() || null, zipCode: $("ncZip").value.trim() || null },
+    };
+  } else if (v) p.companyId = Number(v);
+  else if (requireCompany) throw new Error("Vyberte firmu, nebo zvolte „Založit novou firmu“.");
+
+  const lk = S.lookup;
+  if (lk?.person) {
+    // osobu přiřadíme jen pokud patří k vybrané firmě (nebo firma u osoby není známa)
+    if (!lk.person.company || !p.companyId || lk.person.company.id === p.companyId) p.personId = lk.person.id;
+  } else if (lk?.email && $("createPerson").checked) {
+    if (!$("npLast").value.trim()) throw new Error("Vyplňte příjmení nové osoby, nebo zrušte „Založit osobu“.");
+    p.newPerson = {
+      firstName: $("npFirst").value.trim(),
+      lastName: $("npLast").value.trim(),
+      email: $("npEmail").value.trim(),
+      phone: $("npPhone").value.trim(),
+      position: $("npPosition").value.trim() || "kontakt",
+    };
+  }
+  return p;
+}
+
+// ============================== AKCE ==============================
+
+async function run(form, fn) {
+  RN.status("");
+  const btn = form.querySelector('button[type="submit"]');
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Pracuji…";
+  try {
+    await fn();
+  } catch (e) {
+    RN.status(e.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+async function emlIfWanted(checkbox, warnings) {
+  if (!$(checkbox).checked || S.info.mode !== "read") return undefined;
+  const b64 = await RN.getEmlBase64();
+  if (!b64) return void warnings.push("Tato verze Outlooku neumí e-mail exportovat – .eml nebyl přiložen.");
+  if (b64.length * 0.75 > RN.MAX_EML_BYTES) return void warnings.push("E-mail je větší než 4 MB – nepřiložen (přílohy uložte do Raynetu ručně).");
+  return { fileName: RN.cleanSubject(S.info.subject) || "email", base64: b64 };
+}
+
+const mailFields = () => ({
+  emailSubject: S.info.subject,
+  emailBody: S.info.body.slice(0, 10000),
+  emailDate: RN.toRaynet(S.info.date),
+});
+
+function submitBusinessCase(ev) {
+  ev.preventDefault();
+  run(ev.target, async () => {
+    if (!$("bcName").value.trim()) throw new Error("Vyplňte předmět OP.");
+    const warnings = [];
+    const body = {
+      ...ctxPayload({ requireCompany: true }),
+      ...mailFields(),
+      name: $("bcName").value.trim(),
+      phaseId: $("bcPhase").value || null,
+      estimatedValue: $("bcValue").value || null,
+      scheduledEnd: $("bcEnd").value || null,
+      description: $("bcDesc").value,
+      createEmailActivity: $("bcActivity").checked,
+      eml: await emlIfWanted("bcEml", warnings),
+    };
+    const res = await RN.api("POST", "/businesscase", body);
+    showDone("✓ Obchodní případ vytvořen", res, warnings, `Otevřít OP #${res.id}`);
+  });
+}
+
+function submitAttach(ev) {
+  ev.preventDefault();
+  run(ev.target, async () => {
+    const bcId = $("atBc").value;
+    if (!bcId) throw new Error("Vyberte obchodní případ.");
+    const warnings = [];
+    const ctx = ctxPayload();
+    const res = await RN.api("POST", "/attach", {
+      ...mailFields(),
+      businessCaseId: Number(bcId),
+      companyId: ctx.companyId,
+      personId: ctx.personId,
+      createEmailActivity: $("atActivity").checked,
+      phaseId: $("atPhase").value || null,
+      eml: await emlIfWanted("atEml", warnings),
+    });
+    showDone("✓ E-mail přidán k obchodnímu případu", res, warnings, "Otevřít OP");
+  });
+}
+
+function submitTask(ev) {
+  ev.preventDefault();
+  run(ev.target, async () => {
+    if (!$("tTitle").value.trim()) throw new Error("Vyplňte název úkolu.");
+    const deadline = RN.fromLocalInput($("tDeadline").value);
+    if (!deadline) throw new Error("Vyplňte termín.");
+    const res = await RN.api("POST", "/task", {
+      ...ctxPayload(),
+      title: $("tTitle").value.trim(),
+      deadline: RN.toRaynet(deadline),
+      priority: $("tPriority").value,
+      businessCaseId: $("tBc").value || null,
+      description: $("tDesc").value,
+    });
+    showDone("✓ Úkol vytvořen", res, [], "Otevřít úkol");
+  });
+}
+
+function onKindChange() {
+  const phone = document.querySelector('input[name="mKind"]:checked').value === "phonecall";
+  $("mPlace").closest("form").querySelector('label[for="mPlace"]').hidden = phone;
+  $("mPlace").hidden = phone;
+  if (S.info.mode !== "appointment") $("mOutlookWrap").hidden = phone;
+}
+
+function submitMeeting(ev) {
+  ev.preventDefault();
+  run(ev.target, async () => {
+    const kind = document.querySelector('input[name="mKind"]:checked').value;
+    const from = RN.fromLocalInput($("mFrom").value);
+    const till = RN.fromLocalInput($("mTill").value);
+    if (!$("mTitle").value.trim()) throw new Error("Vyplňte název.");
+    if (!from) throw new Error("Vyplňte začátek.");
+    if (till && till < from) throw new Error("Konec je před začátkem.");
+
+    const isAppt = S.info.mode === "appointment";
+    const res = await RN.api("POST", "/meeting", {
+      ...ctxPayload(),
+      kind,
+      raynetId: isAppt && kind === "meeting" ? S.apptLinkId : null,
+      title: $("mTitle").value.trim(),
+      scheduledFrom: RN.toRaynet(from),
+      scheduledTill: till ? RN.toRaynet(till) : null,
+      place: kind === "meeting" ? $("mPlace").value.trim() : null,
+      businessCaseId: $("mBc").value || null,
+      description: $("mDesc").value,
+      attendees: isAppt ? S.info.people.map((p) => p.name || p.email) : [],
+    });
+
+    const warnings = [];
+    // Schůzka v Outlooku → zapamatovat vazbu na Raynet, aby se příště aktualizovala, ne duplikovala
+    if (isAppt && kind === "meeting") {
+      try {
+        await RN.setCustomProp("raynetMeetingId", String(res.id));
+        S.apptLinkId = String(res.id);
+      } catch {
+        warnings.push("Vazbu na Raynet se nepodařilo uložit k položce v Outlooku – příští uložení vytvoří novou schůzku.");
+      }
+      if (S.info.compose) warnings.push("Nezapomeňte schůzku v Outlooku uložit / odeslat.");
+    }
+    // Schůzka z e-mailu → otevřít i nový záznam v kalendáři Outlooku
+    if (!isAppt && kind === "meeting" && $("mOutlook").checked) {
+      RN.openOutlookAppointment({
+        subject: $("mTitle").value.trim(),
+        start: from,
+        end: till || new Date(from.getTime() + 3600e3),
+        location: $("mPlace").value.trim(),
+        body: $("mDesc").value + (res.url ? `\n\nRaynet: ${res.url}` : ""),
+        attendees: $("who").value ? [$("who").value] : [],
+      });
+    }
+    const title = res.action === "updated" ? "✓ Schůzka v Raynetu aktualizována" : kind === "meeting" ? "✓ Schůzka uložena do Raynetu" : "✓ Telefonát uložen do Raynetu";
+    showDone(title, res, warnings, "Otevřít v Raynetu");
+    if (isAppt && kind === "meeting") loadApptLink();
+  });
+}
+
+function submitLog(ev) {
+  ev.preventDefault();
+  run(ev.target, async () => {
+    const info = await RN.readItem(); // aktuální text psaného e-mailu
+    const res = await RN.api("POST", "/emaillog", {
+      ...ctxPayload(),
+      businessCaseId: $("lBc").value || null,
+      emailSubject: info.subject,
+      emailBody: info.body.slice(0, 10000),
+      emailDate: RN.toRaynet(new Date()),
+    });
+    showDone("✓ E-mail zalogován do Raynetu", res, [], "Otevřít v Raynetu");
+  });
+}
+
+// ============================== KALENDÁŘ ==============================
+
+async function loadAgenda() {
+  const days = Number(document.querySelector('input[name="aRange"]:checked').value);
+  const from = new Date();
+  from.setHours(0, 0, 0, 0);
+  const till = new Date(from.getTime() + days * 864e5 - 60e3);
+  const box = $("agendaList");
+  box.innerHTML = "";
+  box.append(RN.el("p", { class: "muted" }, "Načítám…"));
+  try {
+    const items = await RN.api("GET", `/agenda?from=${encodeURIComponent(RN.toRaynet(from))}&till=${encodeURIComponent(RN.toRaynet(till))}`);
+    S.agendaLoaded = true;
+    box.innerHTML = "";
+    if (!items.length) return box.append(RN.el("p", { class: "muted" }, "V tomto období nemáte v Raynetu žádné aktivity."));
+    let day = null;
+    for (const a of items) {
+      const start = RN.fromRaynet(a.scheduledFrom);
+      const d = start ? start.toDateString() : "bez termínu";
+      if (d !== day) {
+        day = d;
+        box.append(RN.el("div", { class: "day" }, start ? RN.fmtDay(start) : "Bez termínu"));
+      }
+      const end = RN.fromRaynet(a.scheduledTill);
+      box.append(
+        RN.el(
+          "div",
+          { class: "ag-item" },
+          RN.el("div", { class: "ag-time" }, start ? start.toLocaleTimeString("cs-CZ", { hour: "2-digit", minute: "2-digit" }) : "–"),
+          RN.el(
+            "div",
+            { class: "ag-body" },
+            RN.el("div", {}, RN.el("span", { class: "badge type" }, a.typeLabel), " ", a.url ? RN.el("a", { href: a.url, target: "_blank", rel: "noopener" }, a.title) : a.title),
+            RN.el("div", { class: "muted" }, [a.company?.name, a.businessCase?.name, a.place].filter(Boolean).join(" · ")),
+            start
+              ? RN.el(
+                  "button",
+                  {
+                    type: "button",
+                    class: "chip",
+                    onclick: () =>
+                      RN.openOutlookAppointment({
+                        subject: `${a.title}${a.company ? " – " + a.company.name : ""}`,
+                        start,
+                        end: end && end > start ? end : new Date(start.getTime() + 3600e3),
+                        location: a.place || "",
+                        body: [a.description, a.url ? `Raynet: ${a.url}` : null].filter(Boolean).join("\n\n"),
+                      }),
+                  },
+                  "📅 Do Outlooku",
+                )
+              : null,
+          ),
+        ),
+      );
+    }
+  } catch (e) {
+    box.innerHTML = "";
+    RN.status(e.message, "error");
+  }
+}
+
+// ============================== VÝSLEDEK ==============================
+
+function showDone(title, res, warnings, linkLabel) {
+  const label = {
+    existing: () => "použita existující",
+    matched: (x) => `už v Raynetu existovala (podle ${x.how}) – použita, nezaložena znovu`,
+    created: () => "nově založena",
+  };
+  $("doneTitle").textContent = title;
+  const report = $("report");
+  report.innerHTML = "";
+  if (res.company) report.append(RN.el("li", {}, `Firma${res.company.name ? " " + res.company.name : ""}: ${label[res.company.action](res.company)}`));
+  if (res.person) report.append(RN.el("li", {}, `Osoba${res.person.name ? " " + res.person.name : ""}: ${label[res.person.action](res.person)}`));
+  $("doneLink").hidden = !res.url;
+  if (res.url) {
+    $("doneLink").href = res.url;
+    $("doneLink").textContent = linkLabel + " ↗";
+  }
+  const w = $("warnings");
+  w.innerHTML = "";
+  for (const t of [...warnings, ...(res.warnings || [])]) w.append(RN.el("li", {}, t));
+
+  $("main").hidden = true;
+  $("done").hidden = false;
+  RN.status("");
+  // obnovit kontext – nově založená firma/osoba je od teď „existující“
+  if (res.company?.action === "created" || res.person?.action === "created" || S.tab === "vBc")
+    loadContext($("who").value).catch(() => {});
+}
+
+// ============================== POMOCNÉ ==============================
+
+function daysFromNow(days, hour) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  d.setHours(hour, 0, 0, 0);
+  return d;
+}
+
+function fail(e) {
+  $("loading").hidden = true;
+  RN.status(e.message || String(e), "error");
+}
