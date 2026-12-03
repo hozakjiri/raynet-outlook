@@ -75,6 +75,14 @@ async function onSaveSettings(ev) {
   };
   if (!s.token && !(s.instance && s.user && s.key))
     return RN.status("Vložte API token, nebo vyplňte instanci, e-mail a API klíč.", "error");
+  if (s.instance && !/^[a-z0-9._-]+$/.test(s.instance))
+    return RN.status(
+      "Název instance je technický název z adresy Raynetu (bez mezer a diakritiky), např. „technotrade“ z app.raynet.cz/technotrade. Nevyplňujte své jméno – pole můžete nechat i prázdné.",
+      "error",
+    );
+  if (s.token && !/^[A-Za-z0-9_-]+$/.test(s.token))
+    return RN.status("Token obsahuje nepovolené znaky – zkopírujte ho z Raynetu znovu (bez slova Bearer).", "error");
+  if (s.user && /[^\x20-\x7e]/.test(s.user)) return RN.status("Přihlašovací e-mail obsahuje nepovolené znaky.", "error");
 
   const btn = $("btnSaveSettings");
   btn.disabled = true;

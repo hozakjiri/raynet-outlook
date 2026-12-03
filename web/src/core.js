@@ -47,6 +47,8 @@ RN.api = async (method, path, body, creds) => {
   }
   if (s.instance) headers["X-Raynet-Instance"] = s.instance;
   if (s.token && s.user) headers["X-Raynet-User"] = s.user;
+  // HTTP hlavičky smí obsahovat jen ASCII – neplatné hodnoty (např. jméno s diakritikou) vynecháme
+  for (const k of Object.keys(headers)) if (/[^\x20-\x7e]/.test(headers[k])) delete headers[k];
   if (body) headers["Content-Type"] = "application/json";
   const res = await fetch(RN.API + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   let data = {};
