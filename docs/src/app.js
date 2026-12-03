@@ -563,7 +563,7 @@ async function emlIfWanted(checkbox, warnings) {
   if (!$(checkbox).checked || S.info.mode !== "read") return undefined;
   const b64 = await RN.getEmlBase64();
   if (!b64) return void warnings.push("Tato verze Outlooku neumí e-mail exportovat – .eml nebyl přiložen.");
-  if (b64.length * 0.75 > RN.MAX_EML_BYTES) return void warnings.push("E-mail je větší než 4 MB – nepřiložen (přílohy uložte do Raynetu ručně).");
+  if (b64.length * 0.75 > RN.MAX_EML_BYTES) return void warnings.push("E-mail je větší než 20 MB – nepřiložen (přílohy uložte do Raynetu ručně).");
   return { fileName: RN.cleanSubject(S.info.subject) || "email", base64: b64 };
 }
 

@@ -5,7 +5,7 @@
            xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
            xsi:type="MailApp">
   <Id>{{ADDIN_ID}}</Id>
-  <Version>3.0.0.0</Version>
+  <Version>3.1.0.0</Version>
   <ProviderName>Technotrade spol. s r.o.</ProviderName>
   <DefaultLocale>cs-CZ</DefaultLocale>
   <DisplayName DefaultValue="Raynet pro Outlook"/>
@@ -14,7 +14,7 @@
   <HighResolutionIconUrl DefaultValue="https://{{HOST}}/assets/icon-128.png"/>
   <SupportUrl DefaultValue="https://www.technotrade.cz"/>
   <AppDomains>
-    <AppDomain>https://{{HOST}}</AppDomain>
+    <AppDomain>{{ORIGIN}}</AppDomain>
     <AppDomain>https://app.raynet.cz</AppDomain>
   </AppDomains>
   <Hosts>

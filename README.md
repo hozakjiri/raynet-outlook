@@ -4,8 +4,8 @@ Doplněk pro Outlook (nový Outlook, Outlook na webu i klasický Outlook pro Win
 
 ## Aktuální nasazení (Technotrade)
 
-- **Web + API:** https://raynet-outlook.netlify.app (Netlify, tým „hozakjiri's team“, bezplatný tarif, viditelnost Public)
-- **Kód:** GitHub `hozakjiri/raynet-outlook` (soukromý), větev `main`. Každý push se automaticky nasadí na Netlify.
+- **Doplněk:** https://hozakjiri.github.io/raynet-outlook/ (GitHub Pages ze složky `docs/`, bez serveru)
+- **Kód:** GitHub `hozakjiri/raynet-outlook` (veřejný – neobsahuje žádné klíče ani tokeny), větev `main`. Každý push na `main` se do pár minut zveřejní.
 - **ID doplňku:** v souboru `.addin-id` – při dalších verzích manifestu ho neměnit.
 - **Přihlášení uživatelů:** Bearer token z Raynetu. Název instance je volitelný a slouží jen pro odkazy do Raynetu (při přihlášení tokenem se do Raynetu neposílá).
 
@@ -54,19 +54,18 @@ Při prvním otevření panelu se ukáže **Nastavení (⚙)**:
 ## Architektura
 
 ```
-Outlook  ──►  panel doplňku (web/src: core.js + app.js, statické HTML/JS)
-                 │  token uživatele v hlavičce X-Raynet-Token
-                 ▼
-           /api  (Netlify Function, netlify/functions/api.mjs) – bezstavová proxy, nic neukládá ani neloguje
-                 ├──►  RAYNET CRM REST API v2 (app.raynet.cz/api/v2)
-                 └──►  ARES (ares.gov.cz) – údaje firmy podle IČO
+Outlook  ──►  panel doplňku (docs/src: taskpane.html, app.js, core.js, rn-api.js)
+                 │  token uživatele (z poštovní schránky)
+                 ├──►  RAYNET CRM REST API v2 (app.raynet.cz/api/v2) – volá se přímo z Outlooku
+                 └──►  ARES (ares.gov.cz) – údaje firmy podle IČO / názvu
+Odeslání e-mailu ──►  docs/src/launchevent.js (OnMessageSend) ──► Raynet
 ```
 
-Proxy je potřeba, protože prohlížeč v Outlooku nesmí volat Raynet API napřímo (CORS). Volá jen pevně dané adresy.
+Žádný vlastní server: Raynet i ARES povolují volání z prohlížeče (CORS), takže doplněk je jen sada statických souborů. Token jde z Outlooku rovnou do Raynetu, nikudy jinudy.
 
-### Endpointy proxy → Raynet API
+### Logické operace → Raynet API
 
-| Endpoint | Raynet volání |
+| Operace (lib/handlers.js) | Raynet volání |
 |---|---|
 | `GET /api/config` | `userAccount` (vlastník), `businessCasePhase` |
 | `GET /api/lookup?email=` | `person?contactInfo.email`, `company?primaryAddress-contactInfo.email/www` |
@@ -81,22 +80,23 @@ Proxy je potřeba, protože prohlížeč v Outlooku nesmí volat Raynet API nap�
 | `POST /api/emaillog` | `PUT email` |
 | `POST /api/sendlog` | (odeslání e-mailu) `person`/`company` lookup → `PUT email` |
 
-## Nasazení (Netlify, bezplatný tarif)
+## Nasazení (GitHub Pages)
 
-Hosting je na Netlify: statický panel ze složky `web/` a serverová proxy jako Netlify Function `/api/*`. Bezplatný tarif umožňuje i komerční použití. Žádné serverové tajemství se nenastavuje.
+1. Zdrojová logika je v `lib/`, sestavuje se do `docs/src/rn-api.js` a `docs/src/launchevent.js`:
+   ```bash
+   npm install
+   npm run build      # po každé změně v lib/ (výsledné soubory se commitují)
+   ```
+2. GitHub → repozitář → **Settings → Pages** → Source: **Deploy from a branch**, větev `main`, složka **/docs**.
+3. **Manifest:** `node scripts/build-manifest.mjs hozakjiri.github.io/raynet-outlook` (ID doplňku z `.addin-id` se nesmí měnit).
+4. **Firma:** admin.microsoft.com → Integrované aplikace → Raynet pro Outlook → aktualizovat manifest. Pro vyzkoušení jen pro sebe: `aka.ms/olksideload` → Vlastní doplňky → Přidat ze souboru.
 
-1. **Kód na GitHubu:** soukromý repozitář s obsahem tohoto projektu.
-2. **Netlify:** app.netlify.com → přihlášení přes GitHub → **Add new site → Import an existing project → GitHub** → vybrat repozitář. Nastavení se načte z `netlify.toml` (publish `web`, functions `netlify/functions`) → **Deploy**. Výsledná adresa je např. `technotrade-raynet.netlify.app`. Každý další push na GitHub se nasadí automaticky.
-3. **Kontrola:** `https://<adresa>/src/taskpane.html` mimo Outlook zobrazí „Doplněk běží pouze v Outlooku.“
-4. **Manifest:** `node scripts/build-manifest.mjs <adresa>` vytvoří `manifest.xml` (+ `.addin-id`; ten si ponechte pro další verze, ID doplňku se nesmí měnit).
-5. **Vyzkoušení jen pro sebe:** Outlook na webu → `aka.ms/olksideload` → Moje doplňky → Vlastní doplňky → Přidat ze souboru → `manifest.xml`.
-6. **Celá firma:** admin.microsoft.com → Nastavení → **Integrované aplikace → Nahrát vlastní aplikace → Doplněk pro Office** → `manifest.xml` → uživatelé/skupina → Nasadit (do 24 h).
-
-Limity bezplatného Netlify: požadavek max. 6 MB, proto se k OP přikládají e-maily do 4 MB (větší přílohy uložte do Raynetu ručně). Funkce má časový limit 10 s, což na běžné akce stačí.
+Změny v kódu (bez změny manifestu) se k uživatelům dostanou samy do ~10 minut (cache GitHub Pages). Nový manifest je potřeba jen při změně tlačítek, událostí nebo adresy.
 
 ## Ověření proti ostrému Raynetu (bez nasazení)
 
 ```powershell
+npm install
 $env:RAYNET_TOKEN="v2…"; $env:RAYNET_INSTANCE="technotrade"
 node scripts/smoke-test.mjs --email nekdo@zakaznik.cz          # jen čte
 node scripts/smoke-test.mjs --write                              # + založí testovací úkol na zítra
@@ -115,26 +115,26 @@ MCP token z Raynetu není pro tento doplněk. Slouží k připojení Raynetu do 
 
 ## Bezpečnost
 
-- Token je uložený v poštovní schránce uživatele (roamingSettings doplňku) a do Raynetu se posílá jen přes HTTPS proxy, která ho neukládá ani neloguje.
+- Token je uložený v poštovní schránce uživatele (roamingSettings doplňku) a posílá se přes HTTPS přímo do Raynetu – žádný mezičlánek.
+- Repozitář je veřejný, ale neobsahuje žádné klíče, tokeny ani firemní data.
 - Token, který odejde se zaměstnancem nebo unikne, zrušte v Raynetu (Pro vývojáře → API klíče).
 - Oprávnění doplňku `ReadWriteItem` je potřeba kvůli čtení psaného e-mailu a uložení vazby schůzky na Raynet (custom properties položky).
 
 ## Struktura
 
 ```
-manifest.template.xml          manifest (čtení/psaní e-mailu, organizátor/účastník schůzky)
-netlify.toml                   konfigurace hostingu
+manifest.template.xml          manifest (čtení/psaní e-mailu, schůzky, odeslání, mobil)
 scripts/build-manifest.mjs     generátor manifest.xml
 scripts/smoke-test.mjs         živé ověření proti Raynetu
-web/src/taskpane.html|css      panel (barvy Technotrade)
-web/src/core.js                Outlook API, nastavení, volání proxy, pomocníci
-web/src/app.js                 karta klienta, záložky, akce, kalendář
-web/src/launchevent.js         zalogování při odeslání (OnMessageSend, bez panelu)
-web/src/commands.html          běhové prostředí pro tlačítka a odesílací událost
-web/assets/                    ikony
-netlify/functions/api.mjs      vstupní bod /api/* (Netlify Function)
-lib/handlers.js                endpointy (kontrola duplicit, zakládání, aktivity)
+lib/handlers.js                logika (kontrola duplicit, zakládání, aktivity, logování při odeslání)
 lib/raynet.js                  klient Raynet API (token i basic auth)
-lib/token.js                   čtení Raynet tokenu (login uživatele)
-lib/ares.js                    ARES podle IČO
+lib/ares.js                    ARES podle IČO / názvu
+lib/token.js, bytes.js         čtení Raynet tokenu, base64
+lib/local-api.js               vstup pro panel → docs/src/rn-api.js
+lib/launchevent.src.js         odesílací událost → docs/src/launchevent.js
+lib/runtime-polyfills.js       náhrady pro odlehčené JS prostředí klasického Outlooku
+docs/src/taskpane.html|css     panel (barvy Technotrade)
+docs/src/core.js, app.js       Outlook API, nastavení, karta klienta, záložky, kalendář
+docs/src/commands.html         běhové prostředí pro tlačítka a odesílací událost
+docs/assets/                   ikony (desktop i mobil)
 ```

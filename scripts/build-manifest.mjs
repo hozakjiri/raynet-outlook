@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 
 const [host, addinIdArg] = process.argv.slice(2);
 if (!host) {
-  console.error("Použití: node scripts/build-manifest.mjs <host bez https://> [addin-guid]");
+  console.error("Použití: node scripts/build-manifest.mjs <host[/cesta] bez https://> [addin-guid]");
   process.exit(1);
 }
 
@@ -17,19 +17,11 @@ if (!addinId) {
 }
 writeFileSync(".addin-id", addinId);
 
+const cleanHost = host.replace(/^https?:\/\//, "").replace(/\/$/, ""); // např. hozakjiri.github.io/raynet-outlook
+const origin = "https://" + cleanHost.split("/")[0];
 const out = readFileSync("manifest.template.xml", "utf8")
-  .replaceAll("{{HOST}}", host.replace(/^https?:\/\//, "").replace(/\/$/, ""))
+  .replaceAll("{{ORIGIN}}", origin)
+  .replaceAll("{{HOST}}", cleanHost)
   .replaceAll("{{ADDIN_ID}}", addinId);
 
 writeFileSync("manifest.xml", out);
-
-// Adresa API pro odesílací událost v klasickém Outlooku (tam není „location“) – udržet v souladu s hostem
-const leFile = "web/src/launchevent.js";
-const le = readFileSync(leFile, "utf8");
-const cleanHost = host.replace(/^https?:\/\//, "").replace(/\/$/, "");
-const leNew = le.replace(/var RAYNET_API_FALLBACK = "[^"]*";/, `var RAYNET_API_FALLBACK = "https://${cleanHost}";`);
-if (leNew !== le) {
-  writeFileSync(leFile, leNew);
-  console.log(`launchevent.js: API → https://${cleanHost} (nezapomeňte nahrát na GitHub)`);
-}
-console.log(`manifest.xml vytvořen (host=${host}, addinId=${addinId})`);

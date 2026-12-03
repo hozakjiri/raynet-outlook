@@ -3,9 +3,8 @@
 // Jádro doplňku: nastavení, volání API, čtení položky Outlooku, pomocné funkce.
 
 const RN = (window.RN = {});
-RN.API = "/api";
 RN.SETTINGS_KEY = "raynet";
-RN.MAX_EML_BYTES = 4 * 1024 * 1024; // limit požadavku na Netlify je 6 MB (base64 +33 %)
+RN.MAX_EML_BYTES = 20 * 1024 * 1024;
 
 RN.$ = (id) => document.getElementById(id);
 RN.el = (tag, attrs = {}, ...children) => {
@@ -49,16 +48,16 @@ RN.api = async (method, path, body, creds) => {
   if (s.token && s.user) headers["X-Raynet-User"] = s.user;
   // HTTP hlavičky smí obsahovat jen ASCII – neplatné hodnoty (např. jméno s diakritikou) vynecháme
   for (const k of Object.keys(headers)) if (/[^\x20-\x7e]/.test(headers[k])) delete headers[k];
-  if (body) headers["Content-Type"] = "application/json";
-  const res = await fetch(RN.API + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
-  let data = {};
+
+  // Logika běží přímo v doplňku (rn-api.js) – Raynet a ARES se volají z Outlooku, bez serveru
+  let status, data;
   try {
-    data = await res.json();
-  } catch {
-    /* prázdná odpověď */
+    ({ status, body: data } = await window.RNLocal.call(method, path.replace(/^\//, ""), body, headers));
+  } catch (e) {
+    throw new Error("Nepodařilo se spojit s Raynetem: " + (e.message || e));
   }
-  if (res.status === 401) throw new Error((data.error || "Neplatné přihlašovací údaje.") + " Upravte je v Nastavení (⚙).");
-  if (!res.ok) throw new Error(data.error || `Chyba serveru (${res.status})`);
+  if (status === 401) throw new Error((data.error || "Neplatné přihlašovací údaje.") + " Upravte je v Nastavení (⚙).");
+  if (status >= 400) throw new Error(data.error || `Chyba (${status})`);
   return data;
 };
 

@@ -5,10 +5,14 @@
   "type": "module",
   "description": "Raynet pro Outlook – ovládání RAYNET CRM z Outlooku (Technotrade)",
   "scripts": {
+    "build": "esbuild lib/local-api.js --bundle --format=iife --target=es2019 --legal-comments=none --outfile=docs/src/rn-api.js && esbuild lib/launchevent.src.js --bundle --format=iife --target=es2016 --legal-comments=none --outfile=docs/src/launchevent.js",
     "manifest": "node scripts/build-manifest.mjs",
     "smoke": "node scripts/smoke-test.mjs"
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
   }
 }

@@ -1,0 +1,864 @@
+(() => {
+  var __defProp = Object.defineProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+
+  // lib/handlers.js
+  var handlers_exports = {};
+  __export(handlers_exports, {
+    InputError: () => InputError,
+    agenda: () => agenda,
+    ares: () => ares,
+    attach: () => attach,
+    businesscase: () => businesscase,
+    client: () => client,
+    companies: () => companies,
+    config: () => config,
+    emaillog: () => emaillog,
+    lookup: () => lookup,
+    meeting: () => meeting,
+    resolveParties: () => resolveParties,
+    sendlog: () => sendlog,
+    task: () => task
+  });
+
+  // lib/bytes.js
+  function base64ToBytes(b64) {
+    let s = String(b64 || "").replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "");
+    while (s.length % 4) s += "=";
+    const bin = atob(s);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function textToBase64(text) {
+    const bytes = new TextEncoder().encode(String(text));
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  // lib/raynet.js
+  var BASE_URL = typeof process !== "undefined" && process.env && process.env.RAYNET_BASE_URL || globalThis.RAYNET_BASE_URL || "https://app.raynet.cz/api/v2";
+  var RaynetError = class extends Error {
+    constructor(message, status, body) {
+      super(message);
+      this.status = status;
+      this.body = body;
+    }
+  };
+  var FREEMAIL = /* @__PURE__ */ new Set([
+    "gmail.com",
+    "googlemail.com",
+    "seznam.cz",
+    "email.cz",
+    "post.cz",
+    "centrum.cz",
+    "atlas.cz",
+    "volny.cz",
+    "tiscali.cz",
+    "outlook.com",
+    "outlook.cz",
+    "hotmail.com",
+    "live.com",
+    "yahoo.com",
+    "icloud.com",
+    "me.com",
+    "gmx.com",
+    "gmx.de",
+    "gmx.at",
+    "azet.sk",
+    "zoznam.sk",
+    "o2active.cz"
+  ]);
+  function emailDomain(email) {
+    return (String(email || "").split("@")[1] || "").toLowerCase().trim();
+  }
+  var phaseCache = /* @__PURE__ */ new Map();
+  function createClient({ instance, user, apiKey, token }) {
+    const auth = token ? "Bearer " + token : "Basic " + textToBase64(`${user}:${apiKey}`);
+    async function call2(method, path, { query, json: json2, form } = {}) {
+      const url2 = new URL(BASE_URL.replace(/\/$/, "") + path);
+      if (query) {
+        for (const [k, v] of Object.entries(query)) {
+          if (v !== void 0 && v !== null && v !== "") url2.searchParams.set(k, String(v));
+        }
+      }
+      const headers = { Authorization: auth, Accept: "application/json" };
+      if (instance && !token) headers["X-Instance-Name"] = instance;
+      let body;
+      if (json2 !== void 0) {
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify(json2);
+      } else if (form) {
+        body = form;
+      }
+      const res = await fetch(url2.toString(), { method, headers, body });
+      const text = await res.text();
+      let data;
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = { raw: text };
+      }
+      if (res.status === 401 || res.status === 403) {
+        throw new RaynetError("Neplatn\xE9 p\u0159ihla\u0161ovac\xED \xFAdaje k Raynetu (token / instance, e-mail, API kl\xED\u010D).", res.status, data);
+      }
+      if (!res.ok || data.success === false || data.success === "false") {
+        const msg = data.translatedMessage || data.message || `Raynet ${method} ${path} \u2192 HTTP ${res.status}`;
+        throw new RaynetError(msg, res.status, data);
+      }
+      return data;
+    }
+    const list = async (path, query) => (await call2("GET", path, { query: { limit: 20, ...query } })).data || [];
+    async function findOwnerPersonId() {
+      var _a, _b;
+      const accounts = await list("/userAccount/", { "username[LIKE_NOCASE]": user, limit: 5 });
+      const acc = accounts.find((a) => (a.username || "").toLowerCase() === user.toLowerCase()) || accounts[0];
+      return (_b = (_a = acc == null ? void 0 : acc.person) == null ? void 0 : _a.id) != null ? _b : null;
+    }
+    async function listPhases() {
+      const cacheKey = instance || user;
+      const c = phaseCache.get(cacheKey);
+      if (c && Date.now() - c.at < 10 * 60 * 1e3) return c.data;
+      const data = (await list("/businessCasePhase/", { limit: 100 })).filter((p) => !p.locked).map((p) => {
+        var _a;
+        return { id: p.id, name: p.code01 || p.strValue01 || `F\xE1ze ${p.id}`, probability: (_a = p.probability) != null ? _a : null };
+      });
+      phaseCache.set(cacheKey, { at: Date.now(), data });
+      return data;
+    }
+    async function findPersonByEmail(email) {
+      if (!email) return null;
+      return mapPerson((await list("/person/", { "contactInfo.email[LIKE_NOCASE]": email, limit: 5 }))[0]);
+    }
+    async function findCompaniesForEmail(email, personPromise) {
+      const domain = emailDomain(email);
+      const useDomain = domain && !FREEMAIL.has(domain);
+      const [person, exact, byDomain] = await Promise.all([
+        Promise.resolve(personPromise).catch(() => null),
+        email ? list("/company/", { "primaryAddress-contactInfo.email[LIKE_NOCASE]": email, limit: 5 }) : [],
+        useDomain ? list("/company/", { "primaryAddress-contactInfo.email[LIKE_NOCASE]": `%@${domain}`, limit: 10 }) : []
+      ]);
+      const seen = /* @__PURE__ */ new Map();
+      const add = (c, how) => c && !seen.has(c.id) && seen.set(c.id, { ...c, matchedBy: how });
+      if (person == null ? void 0 : person.company) add(person.company, "osoby");
+      for (const c of exact) add(mapCompany(c), "e-mailu");
+      for (const c of byDomain) add(mapCompany(c), "dom\xE9ny");
+      if (!seen.size && useDomain) {
+        try {
+          for (const c of await list("/company/", { "primaryAddress-contactInfo.www[LIKE_NOCASE]": `%${domain}%`, limit: 10 }))
+            add(mapCompany(c), "webu");
+        } catch {
+        }
+      }
+      return [...seen.values()];
+    }
+    async function findCompanyByRegNumber(regNumber) {
+      const ico = String(regNumber || "").replace(/\s/g, "");
+      if (!ico) return null;
+      return mapCompany((await list("/company/", { regNumber: ico, limit: 2 }))[0]);
+    }
+    async function findCompanyByExactName(name) {
+      const n = String(name || "").trim();
+      if (!n) return null;
+      const hits = await list("/company/", { "name[LIKE_NOCASE]": n, limit: 5 });
+      return mapCompany(hits.find((c) => normalize(c.name) === normalize(n)) || null);
+    }
+    async function suggestCompaniesForDomain(domain) {
+      const base = domain.split(".").slice(-2, -1)[0] || domain;
+      const tokens = base.split(/[-_]/).filter((t) => t.length >= 3);
+      const terms = /* @__PURE__ */ new Set([base, ...tokens]);
+      if (base.length >= 8) terms.add(base.slice(0, 6));
+      const seen = /* @__PURE__ */ new Map();
+      for (const t of [...terms].slice(0, 4)) {
+        for (const c of await list("/company/", { "name[LIKE_NOCASE]": `%${t}%`, limit: 8 })) {
+          if (!seen.has(c.id)) seen.set(c.id, { ...mapCompany(c), matchedBy: "podobn\xE9ho n\xE1zvu" });
+        }
+        if (seen.size >= 8) break;
+      }
+      return [...seen.values()].slice(0, 8);
+    }
+    async function findPersonsByName(fullName) {
+      const parts = String(fullName).replace(/[,"'()]/g, " ").split(/\s+/).filter((p) => p.length >= 3 && !p.includes("@")).slice(0, 3);
+      const found = /* @__PURE__ */ new Map();
+      for (const last of parts) {
+        const others = parts.filter((p) => p !== last).map((p) => p.toLowerCase().slice(0, 3));
+        for (const p of await list("/person/", { "lastName[LIKE_NOCASE]": last, limit: 10 })) {
+          const firstOk = !others.length || others.some((o) => (p.firstName || "").toLowerCase().startsWith(o));
+          if (firstOk && !found.has(p.id)) found.set(p.id, mapPerson(p));
+        }
+      }
+      return [...found.values()].slice(0, 5);
+    }
+    async function searchCompanies(q) {
+      if (!q || q.trim().length < 2) return [];
+      return (await list("/company/", { "name[LIKE_NOCASE]": `%${q.trim()}%`, limit: 15, sortColumn: "name", sortDirection: "ASC" })).map(
+        mapCompany
+      );
+    }
+    const put = async (path, json2) => {
+      var _a;
+      return (_a = (await call2("PUT", path, { json: json2 })).data) == null ? void 0 : _a.id;
+    };
+    async function createCompany(c, defaults = {}) {
+      var _a, _b, _c, _d;
+      const address = {
+        name: "S\xEDdlo",
+        street: ((_a = c.address) == null ? void 0 : _a.street) || void 0,
+        city: ((_b = c.address) == null ? void 0 : _b.city) || void 0,
+        zipCode: ((_c = c.address) == null ? void 0 : _c.zipCode) || void 0,
+        country: ((_d = c.address) == null ? void 0 : _d.country) || "CZ"
+      };
+      const contactInfo = { email: c.email || void 0, www: c.www || void 0, tel1: c.phone || void 0 };
+      return put("/company/", clean({
+        name: c.name.trim(),
+        rating: defaults.rating || "B",
+        state: defaults.state || "A_POTENTIAL",
+        role: defaults.role || "A_SUBSCRIBER",
+        regNumber: c.regNumber || void 0,
+        taxNumber: c.taxNumber || void 0,
+        addresses: [{ address: clean(address), contactInfo: clean(contactInfo) }]
+      }));
+    }
+    async function createPerson(p, companyId) {
+      return put("/person/", clean({
+        firstName: p.firstName || void 0,
+        lastName: p.lastName,
+        contactInfo: clean({ email: p.email || void 0, tel1: p.phone || void 0 }),
+        relationship: companyId ? clean({ company: companyId, type: p.position || "kontakt" }) : void 0
+      }));
+    }
+    async function addPersonToCompany(personId, companyId, position) {
+      return put(`/person/${personId}/relationship/`, { company: companyId, type: position || "kontakt" });
+    }
+    const createBusinessCase = (bc) => put("/businessCase/", bc);
+    const createEmailActivity = (a) => put("/email/", a);
+    async function attachFile(entityName, entityId, { fileName, contentType, buffer }) {
+      var _a;
+      const form = new FormData();
+      form.append("file", new Blob([buffer], { type: contentType }), fileName);
+      const up = await call2("POST", "/fileUpload", { form });
+      const f = up.data || up;
+      await call2("PUT", `/attachment/${entityName}/${entityId}/`, {
+        json: { uuid: f.uuid, fileName: f.fileName || fileName, contentType: f.contentType || contentType, fileSize: (_a = f.fileSize) != null ? _a : buffer.length }
+      });
+      return f.uuid;
+    }
+    async function listBusinessCases(companyId, { active = true } = {}) {
+      const q = { company: companyId, limit: 50, sortColumn: "rowInfo.updatedAt", sortDirection: "DESC" };
+      if (active) q.status = "B_ACTIVE";
+      return (await list("/businessCase/", q)).map(mapBusinessCase);
+    }
+    async function getBusinessCase(id) {
+      return (await call2("GET", `/businessCase/${id}/`)).data;
+    }
+    async function setBusinessCasePhase(id, phaseId) {
+      var _a, _b;
+      const bc = await getBusinessCase(id);
+      await call2("POST", `/businessCase/${id}/`, {
+        json: { name: bc.name, company: (_b = (_a = bc.company) == null ? void 0 : _a.id) != null ? _b : bc.company, businessCasePhase: Number(phaseId) }
+      });
+    }
+    async function listActivities({ companyId, ownerId, from, till, limit = 30, sortDirection = "ASC" }) {
+      const q = { limit, sortColumn: "scheduledFrom", sortDirection };
+      if (companyId) q.companyContextFilter = companyId;
+      if (ownerId) q["owner-id"] = ownerId;
+      if (from) q["scheduledFrom[GE]"] = from;
+      if (till) q["scheduledFrom[LE]"] = till;
+      return (await list("/activity/", q)).map(mapActivity);
+    }
+    const createTask = (t) => put("/task/", clean(t));
+    const createPhoneCall = (a) => put("/phonecall/", clean(a));
+    async function createMeeting(m) {
+      const { meetingPlace, ...rest } = m;
+      const id = await put("/meeting/", clean(rest));
+      if (meetingPlace) {
+        try {
+          await call2("POST", `/meeting/${id}/`, { json: { title: rest.title, priority: rest.priority, meetingPlace } });
+        } catch {
+        }
+      }
+      return id;
+    }
+    async function updateMeeting(id, m) {
+      await call2("POST", `/meeting/${id}/`, { json: clean({ ...m }) });
+      return id;
+    }
+    function url(entity, id) {
+      if (!instance || !id) return null;
+      return `https://app.raynet.cz/${encodeURIComponent(instance)}/?view=DetailView&en=${entity}&ei=${id}`;
+    }
+    const businessCaseUrl = (id) => url("BusinessCase", id);
+    return {
+      findOwnerPersonId,
+      listPhases,
+      findPersonByEmail,
+      findCompaniesForEmail,
+      findCompanyByRegNumber,
+      findCompanyByExactName,
+      searchCompanies,
+      suggestCompaniesForDomain,
+      findPersonsByName,
+      createCompany,
+      createPerson,
+      addPersonToCompany,
+      createBusinessCase,
+      createEmailActivity,
+      attachFile,
+      listBusinessCases,
+      getBusinessCase,
+      setBusinessCasePhase,
+      listActivities,
+      createTask,
+      createPhoneCall,
+      createMeeting,
+      updateMeeting,
+      url,
+      businessCaseUrl
+    };
+  }
+  function mapCompany(c) {
+    var _a;
+    if (!c) return null;
+    const addr = ((_a = c.primaryAddress) == null ? void 0 : _a.address) || {};
+    return { id: c.id, name: c.name, regNumber: c.regNumber || null, city: addr.city || null };
+  }
+  function mapPerson(p) {
+    var _a;
+    if (!p) return null;
+    const name = p.fullName || [p.titleBefore, p.firstName, p.lastName].filter(Boolean).join(" ");
+    const rel = ((_a = p.primaryRelationship) == null ? void 0 : _a.company) || p.company || null;
+    return { id: p.id, name, company: rel ? { id: rel.id, name: rel.name } : null };
+  }
+  function mapBusinessCase(b) {
+    var _a, _b, _c, _d, _e;
+    if (!b) return null;
+    return {
+      id: b.id,
+      code: b.code || null,
+      name: b.name,
+      phase: ((_a = b.businessCasePhase) == null ? void 0 : _a.value) || ((_b = b.businessCasePhase) == null ? void 0 : _b.code01) || null,
+      phaseId: (_d = (_c = b.businessCasePhase) == null ? void 0 : _c.id) != null ? _d : null,
+      totalAmount: (_e = b.totalAmount) != null ? _e : null,
+      scheduledEnd: b.scheduledEnd || null
+    };
+  }
+  var ACTIVITY_TYPES = { Task: "\xDAkol", Meeting: "Sch\u016Fzka", PhoneCall: "Telefon\xE1t", Email: "E-mail", Letter: "Dopis", Event: "Ud\xE1lost" };
+  function mapActivity(a) {
+    const rawType = a.entityName || a.activityType || a.type || a["@type"] || "";
+    const key = Object.keys(ACTIVITY_TYPES).find((k) => rawType.toLowerCase().includes(k.toLowerCase()));
+    return {
+      id: a.id,
+      type: key || rawType || "Aktivita",
+      typeLabel: ACTIVITY_TYPES[key] || "Aktivita",
+      title: a.title,
+      scheduledFrom: a.scheduledFrom || a.deadline || null,
+      scheduledTill: a.scheduledTill || null,
+      status: a.status || null,
+      place: a.meetingPlace || null,
+      company: a.company ? { id: a.company.id, name: a.company.name } : null,
+      businessCase: a.businessCase ? { id: a.businessCase.id, name: a.businessCase.name } : null,
+      description: typeof a.description === "string" ? a.description.slice(0, 500) : null
+    };
+  }
+  function normalize(s) {
+    return String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[,.]/g, "").replace(/\s+/g, " ").trim();
+  }
+  function clean(o) {
+    for (const k of Object.keys(o)) if (o[k] === void 0 || o[k] === "") delete o[k];
+    return o;
+  }
+
+  // lib/token.js
+  var utf8 = new TextDecoder("utf-8");
+  function decode(buf, pos = 0, depth = 0) {
+    if (pos >= buf.length) throw new Error("Ne\xFApln\xFD CBOR");
+    if (depth > 8) throw new Error("P\u0159\xEDli\u0161 vno\u0159en\xFD CBOR");
+    const ib = buf[pos++];
+    const major = ib >> 5;
+    const info = ib & 31;
+    let len;
+    if (info < 24) len = info;
+    else if (info === 24) len = buf[pos++];
+    else if (info === 25) len = buf[pos] << 8 | buf[pos + 1], pos += 2;
+    else if (info === 26) len = (buf[pos] << 24 >>> 0) + (buf[pos + 1] << 16) + (buf[pos + 2] << 8) + buf[pos + 3], pos += 4;
+    else if (info === 31) len = null;
+    else throw new Error("Nepodporovan\xFD CBOR");
+    switch (major) {
+      case 0:
+        return [len, pos];
+      case 2:
+      case 3:
+        if (len === null || pos + len > buf.length) throw new Error("Ne\xFApln\xFD CBOR");
+        if (major === 2) return [buf.subarray(pos, pos + len), pos + len];
+        return [utf8.decode(buf.subarray(pos, pos + len)), pos + len];
+      case 4: {
+        const arr = [];
+        while (len === null ? pos < buf.length && buf[pos] !== 255 : arr.length < len) {
+          let v;
+          [v, pos] = decode(buf, pos, depth + 1);
+          arr.push(v);
+        }
+        return [arr, len === null ? pos + 1 : pos];
+      }
+      case 5: {
+        const obj = {};
+        let n = 0;
+        while (len === null ? pos < buf.length && buf[pos] !== 255 : n < len) {
+          let k, v;
+          [k, pos] = decode(buf, pos, depth + 1);
+          [v, pos] = decode(buf, pos, depth + 1);
+          obj[k] = v;
+          n++;
+        }
+        return [obj, len === null ? pos + 1 : pos];
+      }
+      default:
+        throw new Error("Nepodporovan\xFD CBOR typ");
+    }
+  }
+  function parseRaynetToken(token) {
+    try {
+      const [obj] = decode(base64ToBytes(token));
+      if (obj && typeof obj.u === "string") return { instanceId: obj.i || null, user: obj.u };
+    } catch {
+    }
+    return null;
+  }
+
+  // lib/ares.js
+  var ARES = "https://ares.gov.cz/ekonomicke-subjekty-v-be/rest/ekonomicke-subjekty/";
+  async function aresByIco(ico) {
+    const clean2 = String(ico || "").replace(/\s/g, "");
+    if (!/^\d{6,8}$/.test(clean2)) throw new Error("I\u010CO mus\xED m\xEDt 6\u20138 \u010D\xEDslic");
+    const res = await fetch(ARES + clean2.padStart(8, "0"), { headers: { Accept: "application/json" } });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`ARES neodpov\xEDd\xE1 (HTTP ${res.status})`);
+    const d = await res.json();
+    const s = d.sidlo || {};
+    const cislo = [s.cisloDomovni, s.cisloOrientacni].filter(Boolean).join("/");
+    return {
+      name: d.obchodniJmeno,
+      regNumber: d.ico,
+      // Člen skupiny DPH nemá vlastní DIČ – ARES uvádí DIČ skupiny (dicSkDph)
+      taxNumber: d.dic || d.dicSkDph || null,
+      vatGroup: !d.dic && !!d.dicSkDph,
+      address: {
+        street: [s.nazevUlice || s.nazevCastiObce, cislo].filter(Boolean).join(" ") || null,
+        city: s.nazevObce || null,
+        zipCode: s.psc ? String(s.psc).replace(/^(\d{3})(\d{2})$/, "$1 $2") : null,
+        country: s.kodStatu || "CZ"
+      }
+    };
+  }
+  function mapSubject(d) {
+    const s = d.sidlo || {};
+    const cislo = [s.cisloDomovni, s.cisloOrientacni].filter(Boolean).join("/");
+    return {
+      name: d.obchodniJmeno,
+      regNumber: d.ico,
+      taxNumber: d.dic || d.dicSkDph || null,
+      vatGroup: !d.dic && !!d.dicSkDph,
+      address: {
+        street: [s.nazevUlice || s.nazevCastiObce, cislo].filter(Boolean).join(" ") || null,
+        city: s.nazevObce || null,
+        zipCode: s.psc ? String(s.psc).replace(/^(\d{3})(\d{2})$/, "$1 $2") : null,
+        country: s.kodStatu || "CZ"
+      },
+      addressText: s.textovaAdresa || null
+    };
+  }
+  async function aresSearchByName(name) {
+    const q = String(name || "").trim();
+    if (q.length < 3) throw new Error("Zadejte aspo\u0148 3 znaky n\xE1zvu firmy");
+    const res = await fetch(ARES + "vyhledat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ obchodniJmeno: q, start: 0, pocet: 10 })
+    });
+    if (res.status === 400 || res.status === 404) return [];
+    if (!res.ok) throw new Error(`ARES neodpov\xEDd\xE1 (HTTP ${res.status})`);
+    const d = await res.json();
+    return (d.ekonomickeSubjekty || []).map(mapSubject);
+  }
+
+  // lib/handlers.js
+  var MAX_TEXT = 1e4;
+  var MAX_EML_BYTES = 20 * 1024 * 1024;
+  var InputError = class extends Error {
+  };
+  var json = (status, body) => ({ status, jsonBody: body });
+  function credentials(request) {
+    const instance = (request.headers.get("x-raynet-instance") || "").trim().toLowerCase() || null;
+    if (instance && !/^[a-z0-9._-]{1,64}$/.test(instance)) throw new InputError("Neplatn\xFD n\xE1zev instance.");
+    const token = (request.headers.get("x-raynet-token") || "").trim().replace(/^Bearer\s+/i, "");
+    if (token) {
+      if (!/^[A-Za-z0-9_-]{20,2000}$/.test(token)) throw new InputError("Neplatn\xFD form\xE1t API tokenu.");
+      const parsed = parseRaynetToken(token);
+      const user2 = (parsed == null ? void 0 : parsed.user) || (request.headers.get("x-raynet-user") || "").trim();
+      if (!user2) throw new InputError("Z tokenu nejde zjistit u\u017Eivatele \u2013 vypl\u0148te v Nastaven\xED i p\u0159ihla\u0161ovac\xED e-mail.");
+      return { token, user: user2, instance };
+    }
+    const user = (request.headers.get("x-raynet-user") || "").trim();
+    const apiKey = (request.headers.get("x-raynet-key") || "").trim();
+    if (!instance || !user || !apiKey)
+      throw new InputError("Dopl\u0148te v Nastaven\xED API token, nebo instanci + p\u0159ihla\u0161ovac\xED e-mail + API kl\xED\u010D.");
+    return { instance, user, apiKey };
+  }
+  function handler(fn) {
+    return async (request, context) => {
+      try {
+        const creds = credentials(request);
+        const rn = createClient(creds);
+        return await fn({ request, context, rn, creds });
+      } catch (e) {
+        if (e instanceof InputError) return json(400, { error: e.message });
+        if (e instanceof RaynetError) {
+          context.warn("Raynet error", e.status, e.message);
+          return json(e.status === 401 || e.status === 403 ? 401 : 502, { error: "Raynet: " + e.message });
+        }
+        context.error(e);
+        return json(500, { error: e.message || "Neo\u010Dek\xE1van\xE1 chyba" });
+      }
+    };
+  }
+  async function requireOwner(rn) {
+    const ownerId = await rn.findOwnerPersonId();
+    if (!ownerId) throw new InputError("V\xE1\u0161 u\u017Eivatel nebyl v Raynetu nalezen \u2013 zkontrolujte \xFAdaje v Nastaven\xED.");
+    return ownerId;
+  }
+  var txt = (s, n = MAX_TEXT) => s == null ? void 0 : String(s).slice(0, n);
+  var num = (v) => v === null || v === void 0 || v === "" ? void 0 : Number(v);
+  async function resolveParties(rn, b, context) {
+    var _a, _b, _c, _d, _e;
+    const report = { company: null, person: null };
+    let companyId = num(b.companyId) || null;
+    if (companyId) {
+      report.company = { id: companyId, action: "existing" };
+    } else if ((_b = (_a = b.newCompany) == null ? void 0 : _a.name) == null ? void 0 : _b.trim()) {
+      const nc = b.newCompany;
+      let found = null, how = null;
+      if (nc.regNumber && (found = await rn.findCompanyByRegNumber(nc.regNumber))) how = "I\u010CO";
+      if (!found && (found = await rn.findCompanyByExactName(nc.name))) how = "n\xE1zvu";
+      if (!found && ((_c = b.newPerson) == null ? void 0 : _c.email)) {
+        const cands = await rn.findCompaniesForEmail(b.newPerson.email, null);
+        if (cands.length === 1) found = cands[0], how = cands[0].matchedBy;
+      }
+      if (found) {
+        companyId = found.id;
+        report.company = { id: found.id, name: found.name, action: "matched", how };
+      } else {
+        companyId = await rn.createCompany(nc, b.companyDefaults || {});
+        report.company = { id: companyId, name: nc.name, action: "created" };
+      }
+    }
+    let personId = num(b.personId) || null;
+    if (personId) {
+      report.person = { id: personId, action: "existing" };
+    } else if ((_e = (_d = b.newPerson) == null ? void 0 : _d.lastName) == null ? void 0 : _e.trim()) {
+      const np = b.newPerson;
+      const found = np.email ? await rn.findPersonByEmail(np.email) : null;
+      if (found) {
+        personId = found.id;
+        report.person = { id: found.id, name: found.name, action: "matched", how: "e-mailu" };
+        if (!found.company && companyId) {
+          try {
+            await rn.addPersonToCompany(found.id, companyId, np.position);
+          } catch (e) {
+            context.warn("Vazba osoba\u2013firma selhala", e.message);
+          }
+        }
+      } else {
+        personId = await rn.createPerson(np, companyId);
+        report.person = { id: personId, name: [np.firstName, np.lastName].filter(Boolean).join(" "), action: "created" };
+      }
+    }
+    if (report.company) report.company.url = rn.url("Company", companyId);
+    if (report.person) report.person.url = rn.url("Person", personId);
+    return { companyId, personId, report };
+  }
+  async function attachEml(rn, entity, id, eml, warnings) {
+    if (!(eml == null ? void 0 : eml.base64)) return;
+    try {
+      const buffer = base64ToBytes(eml.base64);
+      if (buffer.length > MAX_EML_BYTES) return warnings.push("E-mail je v\u011Bt\u0161\xED ne\u017E 20 MB, nep\u0159ilo\u017Een \u2013 p\u0159\xEDlohy ulo\u017Ete do Raynetu ru\u010Dn\u011B.");
+      await rn.attachFile(entity, id, { fileName: safeFileName(eml.fileName || "email"), contentType: "message/rfc822", buffer });
+    } catch (e) {
+      warnings.push("E-mail se nepoda\u0159ilo p\u0159ilo\u017Eit: " + e.message);
+    }
+  }
+  async function logEmail(rn, { ownerId, companyId, personId, businessCaseId, subject, body, date }, warnings) {
+    try {
+      return await rn.createEmailActivity({
+        title: txt(subject || "(bez p\u0159edm\u011Btu)", 255),
+        priority: "DEFAULT",
+        owner: ownerId,
+        company: companyId || void 0,
+        person: personId || void 0,
+        businessCase: businessCaseId || void 0,
+        scheduledFrom: date || void 0,
+        scheduledTill: date || void 0,
+        description: txt(body)
+      });
+    } catch (e) {
+      warnings.push("E-mailovou aktivitu se nepoda\u0159ilo vytvo\u0159it: " + e.message);
+    }
+  }
+  var config = handler(async ({ rn, creds }) => {
+    const [ownerId, phases] = await Promise.all([rn.findOwnerPersonId(), rn.listPhases()]);
+    return json(200, { ownerId, phases, user: creds.user, instance: creds.instance });
+  });
+  var lookup = handler(async ({ request, rn }) => {
+    const email = (request.query.get("email") || "").trim().toLowerCase();
+    const name = (request.query.get("name") || "").trim();
+    const domain = emailDomain(email);
+    const freemail = FREEMAIL.has(domain);
+    const personP = rn.findPersonByEmail(email);
+    const [person, companies2, byName, similar] = await Promise.all([
+      personP,
+      rn.findCompaniesForEmail(email, personP),
+      name ? rn.findPersonsByName(name).catch(() => []) : [],
+      domain && !freemail ? rn.suggestCompaniesForDomain(domain).catch(() => []) : []
+    ]);
+    const known = new Set(companies2.map((c) => c.id));
+    return json(200, {
+      email,
+      person,
+      companies: companies2,
+      // návrhy jen když nic přesného nenalezeno
+      suggestions: companies2.length ? [] : similar.filter((c) => !known.has(c.id)),
+      personCandidates: person ? [] : byName,
+      domain,
+      freemail
+    });
+  });
+  var companies = handler(async ({ request, rn }) => json(200, await rn.searchCompanies(request.query.get("q") || "")));
+  var ares = handler(async ({ request, rn }) => {
+    const name = request.query.get("name");
+    if (name) {
+      let list;
+      try {
+        list = await aresSearchByName(name);
+      } catch (e) {
+        throw new InputError(e.message);
+      }
+      const withExisting = await Promise.all(
+        list.slice(0, 10).map(async (f) => {
+          const [detail, existing2] = await Promise.all([
+            f.taxNumber ? null : aresByIco(f.regNumber).catch(() => null),
+            rn.findCompanyByRegNumber(f.regNumber).catch(() => null)
+          ]);
+          return { ...f, taxNumber: f.taxNumber || (detail == null ? void 0 : detail.taxNumber) || null, vatGroup: f.vatGroup || !!(detail == null ? void 0 : detail.vatGroup), existing: existing2 };
+        })
+      );
+      return json(200, withExisting);
+    }
+    let data;
+    try {
+      data = await aresByIco(request.query.get("ico") || "");
+    } catch (e) {
+      throw new InputError(e.message);
+    }
+    if (!data) return json(404, { error: "I\u010CO v ARES nenalezeno" });
+    const existing = await rn.findCompanyByRegNumber(data.regNumber);
+    return json(200, { ...data, existing });
+  });
+  var client = handler(async ({ request, rn }) => {
+    const companyId = num(request.query.get("companyId"));
+    if (!companyId) throw new InputError("Chyb\xED companyId");
+    const now = request.query.get("now") || void 0;
+    const [businessCases, upcoming, recent] = await Promise.all([
+      rn.listBusinessCases(companyId),
+      rn.listActivities({ companyId, from: now, limit: 10, sortDirection: "ASC" }).catch(() => []),
+      rn.listActivities({ companyId, till: now, limit: 5, sortDirection: "DESC" }).catch(() => [])
+    ]);
+    return json(200, {
+      companyUrl: rn.url("Company", companyId),
+      businessCases: businessCases.map((b) => ({ ...b, url: rn.url("BusinessCase", b.id) })),
+      upcoming,
+      recent
+    });
+  });
+  var agenda = handler(async ({ request, rn }) => {
+    const ownerId = await requireOwner(rn);
+    const items = await rn.listActivities({
+      ownerId,
+      from: request.query.get("from") || void 0,
+      till: request.query.get("till") || void 0,
+      limit: 100
+    });
+    return json(200, items.map((a) => ({ ...a, url: rn.url(a.type === "Aktivita" ? "Task" : a.type, a.id) })));
+  });
+  var businesscase = handler(async ({ request, context, rn }) => {
+    var _a, _b, _c;
+    const b = await request.json();
+    if (!((_a = b.name) == null ? void 0 : _a.trim())) throw new InputError("Vypl\u0148te p\u0159edm\u011Bt obchodn\xEDho p\u0159\xEDpadu");
+    if (!b.companyId && !((_c = (_b = b.newCompany) == null ? void 0 : _b.name) == null ? void 0 : _c.trim())) throw new InputError("Vyberte firmu nebo vypl\u0148te n\xE1zev nov\xE9 firmy");
+    const ownerId = await requireOwner(rn);
+    const { companyId, personId, report } = await resolveParties(rn, b, context);
+    const value = num(b.estimatedValue);
+    const id = await rn.createBusinessCase(
+      Object.fromEntries(
+        Object.entries({
+          name: txt(b.name.trim(), 255),
+          company: companyId,
+          owner: ownerId,
+          person: personId || void 0,
+          businessCasePhase: num(b.phaseId),
+          estimatedValue: value,
+          totalAmount: value,
+          validFrom: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+          scheduledEnd: b.scheduledEnd || void 0,
+          description: txt(b.description)
+        }).filter(([, v]) => v !== void 0)
+      )
+    );
+    const warnings = [];
+    await attachEml(rn, "businessCase", id, b.eml, warnings);
+    if (b.createEmailActivity)
+      await logEmail(rn, { ownerId, companyId, personId, businessCaseId: id, subject: b.emailSubject || b.name, body: b.emailBody || b.description, date: b.emailDate }, warnings);
+    return json(201, { id, url: rn.businessCaseUrl(id), ...report, warnings });
+  });
+  var attach = handler(async ({ request, rn }) => {
+    const b = await request.json();
+    const bcId = num(b.businessCaseId);
+    if (!bcId) throw new InputError("Vyberte obchodn\xED p\u0159\xEDpad");
+    const ownerId = await requireOwner(rn);
+    const warnings = [];
+    await attachEml(rn, "businessCase", bcId, b.eml, warnings);
+    if (b.createEmailActivity)
+      await logEmail(rn, { ownerId, companyId: num(b.companyId), personId: num(b.personId), businessCaseId: bcId, subject: b.emailSubject, body: b.emailBody, date: b.emailDate }, warnings);
+    if (b.phaseId) {
+      try {
+        await rn.setBusinessCasePhase(bcId, b.phaseId);
+      } catch (e) {
+        warnings.push("F\xE1zi OP se nepoda\u0159ilo zm\u011Bnit: " + e.message);
+      }
+    }
+    return json(200, { id: bcId, url: rn.businessCaseUrl(bcId), warnings });
+  });
+  var task = handler(async ({ request, context, rn }) => {
+    var _a;
+    const b = await request.json();
+    if (!((_a = b.title) == null ? void 0 : _a.trim())) throw new InputError("Vypl\u0148te n\xE1zev \xFAkolu");
+    if (!b.deadline) throw new InputError("Vypl\u0148te term\xEDn \xFAkolu");
+    const ownerId = await requireOwner(rn);
+    const { companyId, personId, report } = await resolveParties(rn, b, context);
+    const id = await rn.createTask({
+      title: txt(b.title.trim(), 255),
+      priority: b.priority || "DEFAULT",
+      owner: ownerId,
+      resolver: num(b.resolverId) || ownerId,
+      deadline: b.deadline,
+      scheduledFrom: b.scheduledFrom || void 0,
+      company: companyId || void 0,
+      person: personId || void 0,
+      businessCase: num(b.businessCaseId),
+      description: txt(b.description)
+    });
+    return json(201, { id, url: rn.url("Task", id), ...report, warnings: [] });
+  });
+  var meeting = handler(async ({ request, context, rn }) => {
+    var _a, _b;
+    const b = await request.json();
+    if (!((_a = b.title) == null ? void 0 : _a.trim())) throw new InputError("Vypl\u0148te n\xE1zev");
+    if (!b.scheduledFrom) throw new InputError("Vypl\u0148te za\u010D\xE1tek");
+    const ownerId = await requireOwner(rn);
+    const kind = b.kind === "phonecall" ? "phonecall" : "meeting";
+    const description = [b.place ? `M\xEDsto: ${b.place}` : null, ((_b = b.attendees) == null ? void 0 : _b.length) ? `\xDA\u010Dastn\xEDci: ${b.attendees.join(", ")}` : null, b.description].filter(Boolean).join("\n\n");
+    if (b.raynetId && kind === "meeting") {
+      try {
+        await rn.updateMeeting(num(b.raynetId), {
+          title: txt(b.title.trim(), 255),
+          priority: "DEFAULT",
+          scheduledFrom: b.scheduledFrom,
+          scheduledTill: b.scheduledTill || void 0,
+          meetingPlace: b.place || void 0,
+          description: txt(description)
+        });
+        return json(200, { id: num(b.raynetId), url: rn.url("Meeting", b.raynetId), action: "updated", warnings: [] });
+      } catch (e) {
+        if (e.status !== 404) throw e;
+      }
+    }
+    const { companyId, personId, report } = await resolveParties(rn, b, context);
+    const data = {
+      title: txt(b.title.trim(), 255),
+      priority: "DEFAULT",
+      owner: ownerId,
+      company: companyId || void 0,
+      person: personId || void 0,
+      businessCase: num(b.businessCaseId),
+      scheduledFrom: b.scheduledFrom,
+      scheduledTill: b.scheduledTill || void 0,
+      description: txt(description)
+    };
+    const id = kind === "meeting" ? await rn.createMeeting({ ...data, meetingPlace: b.place || void 0 }) : await rn.createPhoneCall(data);
+    return json(201, { id, kind, url: rn.url(kind === "meeting" ? "Meeting" : "PhoneCall", id), action: "created", ...report, warnings: [] });
+  });
+  var emaillog = handler(async ({ request, context, rn }) => {
+    const b = await request.json();
+    const ownerId = await requireOwner(rn);
+    const { companyId, personId, report } = await resolveParties(rn, b, context);
+    if (!companyId && !personId && !b.businessCaseId) throw new InputError("Vyberte firmu, osobu nebo OP, ke kter\xE9mu e-mail pat\u0159\xED");
+    const warnings = [];
+    const id = await logEmail(rn, { ownerId, companyId, personId, businessCaseId: num(b.businessCaseId), subject: b.emailSubject, body: b.emailBody, date: b.emailDate }, warnings);
+    if (b.businessCaseId) await attachEml(rn, "businessCase", num(b.businessCaseId), b.eml, warnings);
+    if (!id) throw new InputError(warnings.join(" "));
+    return json(201, { id, url: rn.url("Email", id), ...report, warnings });
+  });
+  var sendlog = handler(async ({ request, context, rn }) => {
+    var _a;
+    const b = await request.json();
+    const ownerId = await requireOwner(rn);
+    const warnings = [];
+    const mail = { subject: b.emailSubject, body: b.emailBody, date: b.emailDate };
+    if (b.explicit) {
+      const { companyId, personId, report } = await resolveParties(rn, b.explicit, context);
+      const bcId = num(b.explicit.businessCaseId);
+      if (!companyId && !personId && !bcId) return json(200, { logged: false, reason: "bez c\xEDle" });
+      const id = await logEmail(rn, { ownerId, companyId, personId, businessCaseId: bcId, ...mail }, warnings);
+      return json(id ? 201 : 200, { logged: !!id, id, mode: "explicit", ...report, warnings });
+    }
+    if (!b.auto) return json(200, { logged: false, reason: "vypnuto" });
+    for (const r of (b.recipients || []).slice(0, 10)) {
+      const email = String(r.email || "").trim().toLowerCase();
+      if (!email) continue;
+      const personP = rn.findPersonByEmail(email);
+      const [person, companies2] = await Promise.all([personP, rn.findCompaniesForEmail(email, personP)]);
+      const companyId = ((_a = person == null ? void 0 : person.company) == null ? void 0 : _a.id) || (companies2.length === 1 ? companies2[0].id : null);
+      if (!person && !companyId) continue;
+      const id = await logEmail(rn, { ownerId, companyId, personId: person == null ? void 0 : person.id, ...mail }, warnings);
+      return json(id ? 201 : 200, { logged: !!id, id, mode: "auto", recipient: email, companyId, personId: (person == null ? void 0 : person.id) || null, warnings });
+    }
+    return json(200, { logged: false, reason: "\u017E\xE1dn\xFD zn\xE1m\xFD z\xE1kazn\xEDk mezi adres\xE1ty" });
+  });
+  function safeFileName(name) {
+    const cleaned = String(name).replace(/[\\/:*?"<>|\r\n]+/g, "_").trim().slice(0, 120) || "email";
+    return cleaned.toLowerCase().endsWith(".eml") ? cleaned : cleaned + ".eml";
+  }
+
+  // lib/local-api.js
+  var ROUTES = {
+    GET: ["config", "lookup", "companies", "ares", "client", "agenda"],
+    POST: ["businesscase", "attach", "task", "meeting", "emaillog", "sendlog"]
+  };
+  var log = { log: console.log, warn: console.warn, error: console.error };
+  async function call(method, path, body, headers) {
+    var _a, _b;
+    const url = new URL(path, "https://local.invalid/");
+    const name = url.pathname.replace(/^\/+/, "").replace(/\/$/, "");
+    if (!((_a = ROUTES[method]) == null ? void 0 : _a.includes(name))) return { status: 404, body: { error: "Nezn\xE1m\xFD po\u017Eadavek" } };
+    const request = {
+      headers: new Headers(headers || {}),
+      query: url.searchParams,
+      json: async () => body || {}
+    };
+    const res = await handlers_exports[name](request, log);
+    return { status: res.status || 200, body: (_b = res.jsonBody) != null ? _b : {} };
+  }
+  globalThis.RNLocal = { call };
+})();
