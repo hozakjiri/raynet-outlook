@@ -24,7 +24,10 @@ Office.onReady((info) => {
   $("company").addEventListener("change", onCompanyChange);
   $("companySearch").addEventListener("input", RN.debounce(onCompanySearch, 350));
   $("btnAres").addEventListener("click", onAres);
-  $("createPerson").addEventListener("change", (e) => ($("personFields").hidden = !e.target.checked));
+  $("createPerson").addEventListener("change", (e) => {
+    $("personFields").hidden = !e.target.checked;
+    if (e.target.checked) $("personGenericHint").hidden = true;
+  });
 
   $("vBc").addEventListener("submit", submitBusinessCase);
   $("vAttach").addEventListener("submit", submitAttach);
@@ -235,6 +238,12 @@ async function loadContext(email) {
     $("npFirst").value = first;
     $("npLast").value = last;
     $("npEmail").value = email;
+    // Společné schránky (orders@, info@ …) nejsou osoby – zakládání osoby předem vypnout
+    const generic = /^(info|office|orders?|order|sales|objednavky?|obchod|nakup|purchas\w*|buying|einkauf|verkauf|bestell\w*|kontakt|contact|mail|post|admin|support|servis|service|hello|team|ucetni|accounting|invoice\w*|faktur\w*|noreply|no-reply)([._-].*)?$/i;
+    const isGeneric = generic.test(email.split("@")[0]);
+    $("createPerson").checked = !isGeneric;
+    $("personFields").hidden = isGeneric;
+    $("personGenericHint").hidden = !isGeneric;
   }
   await onCompanyChange();
 }
