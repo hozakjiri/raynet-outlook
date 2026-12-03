@@ -262,13 +262,34 @@
         json: { name: bc.name, company: (_b = (_a = bc.company) == null ? void 0 : _a.id) != null ? _b : bc.company, businessCasePhase: Number(phaseId) }
       });
     }
-    async function listActivities({ companyId, ownerId, from, till, limit = 30, sortDirection = "ASC" }) {
-      const q = { limit, sortColumn: "scheduledFrom", sortDirection };
-      if (companyId) q.companyContextFilter = companyId;
-      if (ownerId) q["owner-id"] = ownerId;
-      if (from) q["scheduledFrom[GE]"] = from;
-      if (till) q["scheduledFrom[LE]"] = till;
-      return (await list("/activity/", q)).map(mapActivity);
+    async function listActivities({ companyId, ownerId, from, till, limit = 30, sortDirection = "ASC", types, openOnly = false }) {
+      const TYPES = {
+        Meeting: { path: "/meeting/", dateField: "scheduledFrom" },
+        Task: { path: "/task/", dateField: "deadline" },
+        PhoneCall: { path: "/phonecall/", dateField: "scheduledFrom" },
+        Email: { path: "/email/", dateField: "scheduledFrom" }
+      };
+      const wanted = (types || ["Meeting", "Task", "PhoneCall"]).filter((t) => TYPES[t]);
+      const fetchType = async (type) => {
+        const { path, dateField } = TYPES[type];
+        const q = { limit, sortColumn: dateField, sortDirection };
+        if (companyId) q.companyContextFilter = companyId;
+        if (ownerId) q["owner-id"] = ownerId;
+        const fmt = (v) => dateField === "deadline" ? String(v).slice(0, 10) : v;
+        if (from) q[`${dateField}[GE]`] = fmt(from);
+        if (till) q[`${dateField}[LE]`] = fmt(till);
+        try {
+          return (await list(path, q)).map((x) => mapActivity(x, type));
+        } catch (e) {
+          if (e.status === 401 || e.status === 403) throw e;
+          return [];
+        }
+      };
+      let items = (await Promise.all(wanted.map(fetchType))).flat();
+      if (openOnly) items = items.filter((a) => !["COMPLETED", "CANCELLED"].includes(a.status));
+      const time = (a) => a.scheduledFrom ? new Date(String(a.scheduledFrom).replace(" ", "T")).getTime() : sortDirection === "ASC" ? Infinity : -Infinity;
+      items.sort((x, y) => sortDirection === "ASC" ? time(x) - time(y) : time(y) - time(x));
+      return items.slice(0, limit).map((a) => ({ ...a, url: url(a.type, a.id) }));
     }
     const createTask = (t) => put("/task/", clean(t));
     const createPhoneCall = (a) => put("/phonecall/", clean(a));
@@ -347,15 +368,16 @@
     };
   }
   var ACTIVITY_TYPES = { Task: "\xDAkol", Meeting: "Sch\u016Fzka", PhoneCall: "Telefon\xE1t", Email: "E-mail", Letter: "Dopis", Event: "Ud\xE1lost" };
-  function mapActivity(a) {
-    const rawType = a.entityName || a.activityType || a.type || a["@type"] || "";
-    const key = Object.keys(ACTIVITY_TYPES).find((k) => rawType.toLowerCase().includes(k.toLowerCase()));
+  function mapActivity(a, knownType) {
+    const rawType = knownType || a.entityName || a.activityType || a.type || a["@type"] || "";
+    const key = Object.keys(ACTIVITY_TYPES).find((k) => String(rawType).toLowerCase().includes(k.toLowerCase()));
     return {
       id: a.id,
-      type: key || rawType || "Aktivita",
+      type: key || "Activity",
       typeLabel: ACTIVITY_TYPES[key] || "Aktivita",
       title: a.title,
-      scheduledFrom: a.scheduledFrom || a.deadline || null,
+      // úkol má hlavně termín (deadline), ostatní začátek (scheduledFrom)
+      scheduledFrom: key === "Task" ? a.deadline || a.scheduledFrom || null : a.scheduledFrom || a.deadline || null,
       scheduledTill: a.scheduledTill || null,
       status: a.status || null,
       place: a.meetingPlace || null,
@@ -672,8 +694,8 @@
     const now = request.query.get("now") || void 0;
     const [businessCases, upcoming, recent] = await Promise.all([
       rn.listBusinessCases(companyId),
-      rn.listActivities({ companyId, from: now, limit: 10, sortDirection: "ASC" }).catch(() => []),
-      rn.listActivities({ companyId, till: now, limit: 5, sortDirection: "DESC" }).catch(() => [])
+      rn.listActivities({ companyId, from: now, limit: 10, sortDirection: "ASC", openOnly: true }).catch(() => []),
+      rn.listActivities({ companyId, till: now, limit: 5, sortDirection: "DESC", types: ["Meeting", "Task", "PhoneCall", "Email"] }).catch(() => [])
     ]);
     return json(200, {
       companyUrl: rn.url("Company", companyId),
@@ -688,9 +710,10 @@
       ownerId,
       from: request.query.get("from") || void 0,
       till: request.query.get("till") || void 0,
-      limit: 100
+      limit: 100,
+      types: ["Meeting", "Task", "PhoneCall"]
     });
-    return json(200, items.map((a) => ({ ...a, url: rn.url(a.type === "Aktivita" ? "Task" : a.type, a.id) })));
+    return json(200, items);
   });
   var businesscase = handler(async ({ request, context, rn }) => {
     var _a, _b, _c;

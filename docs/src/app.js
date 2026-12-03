@@ -852,7 +852,14 @@ async function loadAgenda() {
           RN.el(
             "div",
             { class: "ag-body" },
-            RN.el("div", {}, RN.el("span", { class: "badge type" }, a.typeLabel), " ", a.url ? RN.el("a", { href: a.url, target: "_blank", rel: "noopener" }, a.title) : a.title),
+            RN.el(
+              "div",
+              { class: a.status === "COMPLETED" || a.status === "CANCELLED" ? "ag-done" : null },
+              RN.el("span", { class: "badge type t-" + String(a.type || "").toLowerCase() }, a.typeLabel),
+              " ",
+              a.url ? RN.el("a", { href: a.url, target: "_blank", rel: "noopener" }, a.title) : a.title,
+              a.status === "COMPLETED" ? RN.el("span", { class: "muted" }, " ✓ hotovo") : a.status === "CANCELLED" ? RN.el("span", { class: "muted" }, " zrušeno") : null,
+            ),
             RN.el("div", { class: "muted" }, [a.company?.name, a.businessCase?.name, a.place].filter(Boolean).join(" · ")),
             start && !RN.isMobile()
               ? RN.el(

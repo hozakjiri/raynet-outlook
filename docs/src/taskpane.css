@@ -170,3 +170,11 @@ body.mobile .mini-list li { padding: 6px 0; font-size: 14px; }
 .code-label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--grey); }
 .code-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 #doneCodeValue { font-size: 22px; font-weight: 700; color: var(--red); letter-spacing: .02em; user-select: all; }
+
+/* typy aktivit v kalendáři */
+.badge.t-meeting { background: var(--red); color: #fff; }
+.badge.t-task { background: var(--black); color: #fff; }
+.badge.t-phonecall { background: #6b6b6b; color: #fff; }
+.badge.t-email { background: #e6e6e6; color: var(--black); }
+.ag-done a, .ag-done { text-decoration: line-through; color: var(--grey); }
+.ag-done .badge, .ag-done .muted { text-decoration: none; display: inline-block; }
