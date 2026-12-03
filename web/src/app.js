@@ -333,7 +333,7 @@ async function onAresName() {
           "button",
           { type: "button", class: "ares-item", onclick: () => applyAres(f) },
           RN.el("b", {}, f.name),
-          `IČO ${f.regNumber}${f.taxNumber ? " · DIČ " + f.taxNumber : ""} · ${f.addressText || f.address?.city || ""}`,
+          `IČO ${f.regNumber}${f.taxNumber ? ` · DIČ ${f.taxNumber}${f.vatGroup ? " (skupina DPH)" : ""}` : ""} · ${f.addressText || f.address?.city || ""}`,
           f.existing ? RN.el("span", { class: "in-rn" }, " · už je v Raynetu") : null,
         ),
       );
@@ -362,7 +362,9 @@ function applyAres(d) {
   $("ncStreet").value = d.address?.street || "";
   $("ncCity").value = d.address?.city || "";
   $("ncZip").value = d.address?.zipCode || "";
-  $("aresHint").textContent = "✓ Předvyplněno z ARES (v Raynetu zatím není). Údaje můžete upravit.";
+  $("aresHint").textContent =
+    "✓ Předvyplněno z ARES (v Raynetu zatím není). Údaje můžete upravit." +
+    (d.vatGroup ? " Pozor: firma je členem skupiny DPH – vyplněno DIČ skupiny." : d.taxNumber ? "" : " DIČ v ARES není (firma není plátce DPH).");
 }
 
 async function onCompanyChange() {
