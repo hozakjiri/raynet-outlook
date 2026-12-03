@@ -2,6 +2,13 @@
 
 Doplněk pro Outlook (nový Outlook, Outlook na webu i klasický Outlook pro Windows/Mac), kterým se RAYNET CRM ovládá přímo z pošty a kalendáře. Tlačítko **Raynet** se objeví při čtení e-mailu, při psaní e-mailu a v otevřené schůzce v kalendáři.
 
+## Aktuální nasazení (Technotrade)
+
+- **Web + API:** https://raynet-outlook.netlify.app (Netlify, tým „hozakjiri's team“, bezplatný tarif, viditelnost Public)
+- **Kód:** GitHub `hozakjiri/raynet-outlook` (soukromý), větev `main`. Každý push se automaticky nasadí na Netlify.
+- **ID doplňku:** v souboru `.addin-id` – při dalších verzích manifestu ho neměnit.
+- **Přihlášení uživatelů:** Bearer token z Raynetu. Název instance je volitelný a slouží jen pro odkazy do Raynetu (při přihlášení tokenem se do Raynetu neposílá).
+
 ## Co umí
 
 ### Karta klienta (nahoře v panelu, ve všech režimech)
