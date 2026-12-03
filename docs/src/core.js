@@ -80,6 +80,7 @@ RN.readItem = async () => {
     compose,
     subject: (await getProp(item.subject)) || "",
     body: (await call((cb) => item.body.getAsync(Office.CoercionType.Text, cb))) || "",
+    html: await call((cb) => item.body.getAsync(Office.CoercionType.Html, cb)).catch(() => ""),
     people: [], // { email, name, role }
   };
   const add = (list, role) => {
@@ -105,6 +106,9 @@ RN.readItem = async () => {
     info.date = item.dateTimeCreated ? new Date(item.dateTimeCreated) : new Date();
   }
 
+  // přílohy (bez vložených obrázků z podpisu apod.)
+  info.attachments = await RN.listAttachments(item, compose);
+
   // externí lidé = jiná doména než moje
   const me = (Office.context.mailbox.userProfile.emailAddress || "").toLowerCase();
   const myDomain = me.split("@")[1];
@@ -116,6 +120,46 @@ RN.readItem = async () => {
   });
   return info;
 };
+
+/** Seznam příloh položky: [{ id, name, contentType, size, isInline }] – jen soubory. */
+RN.listAttachments = async (item, compose) => {
+  try {
+    let list;
+    if (compose) {
+      if (typeof item.getAttachmentsAsync !== "function") return [];
+      list = await call((cb) => item.getAttachmentsAsync(cb));
+    } else list = item.attachments || [];
+    return (list || [])
+      .filter((a) => String(a.attachmentType || "file").toLowerCase() === "file")
+      .map((a) => ({ id: a.id, name: a.name, contentType: a.contentType, size: a.size || 0, isInline: !!a.isInline }));
+  } catch {
+    return [];
+  }
+};
+
+RN.canReadAttachments = () =>
+  typeof Office.context.mailbox.item?.getAttachmentContentAsync === "function" && !RN.isMobile();
+
+/** Obsah vybraných příloh → [{ name, contentType, base64 }] (přeskočí, co nejde načíst). */
+RN.getAttachmentFiles = async (attachments, warnings = []) => {
+  const item = Office.context.mailbox.item;
+  const out = [];
+  for (const a of attachments) {
+    try {
+      const c = await call((cb) => item.getAttachmentContentAsync(a.id, cb));
+      if (c.format !== "base64") {
+        warnings.push(`Příloha „${a.name}“ má nepodporovaný formát (${c.format}) – nenahrána.`);
+        continue;
+      }
+      out.push({ name: a.name, contentType: a.contentType, base64: c.content });
+    } catch (e) {
+      warnings.push(`Přílohu „${a.name}“ se nepodařilo načíst z Outlooku.`);
+    }
+  }
+  return out;
+};
+
+RN.fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " kB");
 
 RN.getEmlBase64 = () => {
   const item = Office.context.mailbox.item;

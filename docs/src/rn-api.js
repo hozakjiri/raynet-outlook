@@ -79,7 +79,7 @@
   var phaseCache = /* @__PURE__ */ new Map();
   function createClient({ instance, user, apiKey, token }) {
     const auth = token ? "Bearer " + token : "Basic " + textToBase64(`${user}:${apiKey}`);
-    async function call2(method, path, { query, json: json2, form } = {}) {
+    async function call2(method, path, { query, json: json2, form, raw } = {}) {
       const url2 = new URL(BASE_URL.replace(/\/$/, "") + path);
       if (query) {
         for (const [k, v] of Object.entries(query)) {
@@ -94,6 +94,9 @@
         body = JSON.stringify(json2);
       } else if (form) {
         body = form;
+      } else if (raw) {
+        headers["Content-Type"] = raw.contentType;
+        body = raw.raw;
       }
       const res = await fetch(url2.toString(), { method, headers, body });
       const text = await res.text();
@@ -225,9 +228,11 @@
     }
     async function createPerson(p, companyId) {
       return put("/person/", clean({
+        titleBefore: p.titleBefore || void 0,
         firstName: p.firstName || void 0,
         lastName: p.lastName,
-        contactInfo: clean({ email: p.email || void 0, tel1: p.phone || void 0 }),
+        titleAfter: p.titleAfter || void 0,
+        contactInfo: clean({ email: p.email || void 0, tel1: p.phone || void 0, tel2: p.mobile || void 0 }),
         relationship: companyId ? clean({ company: companyId, type: p.position || "kontakt" }) : void 0
       }));
     }
@@ -238,9 +243,14 @@
     const createEmailActivity = (a) => put("/email/", a);
     async function attachFile(entityName, entityId, { fileName, contentType, buffer }) {
       var _a;
-      const form = new FormData();
-      form.append("file", new Blob([buffer], { type: contentType }), fileName);
-      const up = await call2("POST", "/fileUpload", { form });
+      let form;
+      if (typeof FormData === "function" && typeof Blob === "function") {
+        form = new FormData();
+        form.append("file", new Blob([buffer], { type: contentType }), fileName);
+      } else {
+        form = multipartBody(fileName, contentType, buffer);
+      }
+      const up = await call2("POST", "/fileUpload", form.raw ? { raw: form } : { form });
       const f = up.data || up;
       await call2("PUT", `/attachment/${entityName}/${entityId}/`, {
         json: { uuid: f.uuid, fileName: f.fileName || fileName, contentType: f.contentType || contentType, fileSize: (_a = f.fileSize) != null ? _a : buffer.length }
@@ -340,6 +350,26 @@
       url,
       businessCaseUrl
     };
+  }
+  function multipartBody(fileName, contentType, bytes) {
+    const boundary = "----raynetOutlook" + Math.random().toString(16).slice(2);
+    const enc = new TextEncoder();
+    const safeName = String(fileName).replace(/"/g, "'");
+    const head = enc.encode(
+      `--${boundary}\r
+Content-Disposition: form-data; name="file"; filename="${safeName}"\r
+Content-Type: ${contentType || "application/octet-stream"}\r
+\r
+`
+    );
+    const tail = enc.encode(`\r
+--${boundary}--\r
+`);
+    const out = new Uint8Array(head.length + bytes.length + tail.length);
+    out.set(head, 0);
+    out.set(bytes, head.length);
+    out.set(tail, head.length + bytes.length);
+    return { raw: out, contentType: `multipart/form-data; boundary=${boundary}` };
   }
   function mapCompany(c) {
     var _a;
@@ -507,6 +537,90 @@
     return (d.ekonomickeSubjekty || []).map(mapSubject);
   }
 
+  // lib/html.js
+  var MAX_HTML = 1e5;
+  function escapeHtml(s) {
+    return String(s != null ? s : "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function textToHtml(text) {
+    const t = String(text != null ? text : "").replace(/\r\n?/g, "\n").trim();
+    if (!t) return "";
+    return t.split(/\n{2,}/).map((para) => {
+      const html = escapeHtml(para).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>').replace(/\n/g, "<br>");
+      return `<p>${html}</p>`;
+    }).join("");
+  }
+  var ALLOWED = /* @__PURE__ */ new Set([
+    "p",
+    "br",
+    "div",
+    "span",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "u",
+    "s",
+    "strike",
+    "sub",
+    "sup",
+    "small",
+    "font",
+    "ul",
+    "ol",
+    "li",
+    "blockquote",
+    "pre",
+    "code",
+    "hr",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "td",
+    "th",
+    "caption",
+    "a"
+  ]);
+  var KEEP_ATTR = { a: ["href"], table: ["border", "cellpadding"], td: ["colspan", "rowspan"], th: ["colspan", "rowspan"], font: ["color"] };
+  function sanitizeHtml(html) {
+    let s = String(html != null ? html : "");
+    const body = s.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+    if (body) s = body[1];
+    s = s.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|head|title|meta|link|xml|object|embed|iframe|svg|math|form|noscript)\b[\s\S]*?<\/\1\s*>/gi, "").replace(/<(script|style|meta|link|object|embed|iframe|input|button|textarea|select|base|img)\b[^>]*\/?>/gi, "").replace(/<\/?o:p[^>]*>/gi, "");
+    s = s.replace(/<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9:-]*)([^>]*)>/g, (m, slash, tag, attrs) => {
+      var _a, _b, _c;
+      const t = tag.toLowerCase();
+      if (!ALLOWED.has(t)) return t === "br" ? "<br>" : "";
+      if (slash) return `</${t}>`;
+      const keep = KEEP_ATTR[t] || [];
+      const out = [];
+      for (const name of keep) {
+        const am = attrs.match(new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"));
+        if (!am) continue;
+        let v = (_c = (_b = (_a = am[2]) != null ? _a : am[3]) != null ? _b : am[4]) != null ? _c : "";
+        if (name === "href" && !/^(https?:|mailto:|tel:)/i.test(v.trim())) continue;
+        out.push(`${name}="${escapeHtml(v)}"`);
+      }
+      return `<${t}${out.length ? " " + out.join(" ") : ""}>`;
+    });
+    s = s.replace(/(<p>\s*(&nbsp;| |\s)*<\/p>\s*){2,}/gi, "<p>&nbsp;</p>").replace(/(<br>\s*){3,}/gi, "<br><br>").trim();
+    if (s.length > MAX_HTML) return null;
+    return s;
+  }
+  function toRaynetHtml({ html, text }, maxTextLen = 1e4) {
+    const clean2 = html ? sanitizeHtml(html) : null;
+    if (clean2 && clean2.replace(/<[^>]+>|&nbsp;|\s/g, "").length) return clean2;
+    return textToHtml(String(text != null ? text : "").slice(0, maxTextLen));
+  }
+
   // lib/handlers.js
   var MAX_TEXT = 1e4;
   var MAX_EML_BYTES = 20 * 1024 * 1024;
@@ -612,7 +726,35 @@
       warnings.push("E-mail se nepoda\u0159ilo p\u0159ilo\u017Eit: " + e.message);
     }
   }
-  async function logEmail(rn, { ownerId, companyId, personId, businessCaseId, subject, body, date }, warnings) {
+  var MAX_FILE_BYTES = 20 * 1024 * 1024;
+  var MAX_FILES_TOTAL = 40 * 1024 * 1024;
+  async function attachFiles(rn, entity, id, files, warnings) {
+    if (!id || !Array.isArray(files) || !files.length) return 0;
+    let done = 0, total = 0;
+    for (const f of files.slice(0, 30)) {
+      try {
+        const buffer = base64ToBytes(f.base64);
+        if (buffer.length > MAX_FILE_BYTES) {
+          warnings.push(`P\u0159\xEDloha \u201E${f.name}\u201C je v\u011Bt\u0161\xED ne\u017E 20 MB \u2013 nenahr\xE1na.`);
+          continue;
+        }
+        if ((total += buffer.length) > MAX_FILES_TOTAL) {
+          warnings.push("P\u0159\xEDlohy dohromady p\u0159esahuj\xED 40 MB \u2013 zbyl\xE9 nenahr\xE1ny.");
+          break;
+        }
+        await rn.attachFile(entity, id, {
+          fileName: String(f.name || "priloha").replace(/[\\/:*?"<>|\r\n]+/g, "_").slice(0, 150),
+          contentType: f.contentType || "application/octet-stream",
+          buffer
+        });
+        done++;
+      } catch (e) {
+        warnings.push(`P\u0159\xEDlohu \u201E${f.name}\u201C se nepoda\u0159ilo nahr\xE1t: ${e.message}`);
+      }
+    }
+    return done;
+  }
+  async function logEmail(rn, { ownerId, companyId, personId, businessCaseId, subject, body, html, date }, warnings) {
     try {
       return await rn.createEmailActivity({
         title: txt(subject || "(bez p\u0159edm\u011Btu)", 255),
@@ -623,7 +765,7 @@
         businessCase: businessCaseId || void 0,
         scheduledFrom: date || void 0,
         scheduledTill: date || void 0,
-        description: txt(body)
+        description: toRaynetHtml({ html, text: body })
       });
     } catch (e) {
       warnings.push("E-mailovou aktivitu se nepoda\u0159ilo vytvo\u0159it: " + e.message);
@@ -735,16 +877,17 @@
           totalAmount: value,
           validFrom: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
           scheduledEnd: b.scheduledEnd || void 0,
-          description: txt(b.description)
+          description: b.description ? textToHtml(txt(b.description)) : void 0
         }).filter(([, v]) => v !== void 0)
       )
     );
     const warnings = [];
     await attachEml(rn, "businessCase", id, b.eml, warnings);
+    const filesAttached = await attachFiles(rn, "businessCase", id, b.files, warnings);
     if (b.createEmailActivity)
-      await logEmail(rn, { ownerId, companyId, personId, businessCaseId: id, subject: b.emailSubject || b.name, body: b.emailBody || b.description, date: b.emailDate }, warnings);
+      await logEmail(rn, { ownerId, companyId, personId, businessCaseId: id, subject: b.emailSubject || b.name, body: b.emailBody || b.description, html: b.emailHtml, date: b.emailDate }, warnings);
     const code = await bcCode(rn, id);
-    return json(201, { id, code, name: b.name.trim(), url: rn.businessCaseUrl(id), ...report, warnings });
+    return json(201, { id, code, name: b.name.trim(), url: rn.businessCaseUrl(id), filesAttached, ...report, warnings });
   });
   var attach = handler(async ({ request, rn }) => {
     const b = await request.json();
@@ -753,8 +896,9 @@
     const ownerId = await requireOwner(rn);
     const warnings = [];
     await attachEml(rn, "businessCase", bcId, b.eml, warnings);
+    const filesAttached = await attachFiles(rn, "businessCase", bcId, b.files, warnings);
     if (b.createEmailActivity)
-      await logEmail(rn, { ownerId, companyId: num(b.companyId), personId: num(b.personId), businessCaseId: bcId, subject: b.emailSubject, body: b.emailBody, date: b.emailDate }, warnings);
+      await logEmail(rn, { ownerId, companyId: num(b.companyId), personId: num(b.personId), businessCaseId: bcId, subject: b.emailSubject, body: b.emailBody, html: b.emailHtml, date: b.emailDate }, warnings);
     if (b.phaseId) {
       try {
         await rn.setBusinessCasePhase(bcId, b.phaseId);
@@ -763,7 +907,7 @@
       }
     }
     const detail = await rn.getBusinessCase(bcId).catch(() => null);
-    return json(200, { id: bcId, code: (detail == null ? void 0 : detail.code) || null, name: (detail == null ? void 0 : detail.name) || null, url: rn.businessCaseUrl(bcId), warnings });
+    return json(200, { id: bcId, code: (detail == null ? void 0 : detail.code) || null, name: (detail == null ? void 0 : detail.name) || null, url: rn.businessCaseUrl(bcId), filesAttached, warnings });
   });
   var task = handler(async ({ request, context, rn }) => {
     var _a;
@@ -782,7 +926,7 @@
       company: companyId || void 0,
       person: personId || void 0,
       businessCase: num(b.businessCaseId),
-      description: txt(b.description)
+      description: b.description ? textToHtml(txt(b.description)) : void 0
     });
     return json(201, { id, url: rn.url("Task", id), ...report, warnings: [] });
   });
@@ -802,7 +946,7 @@
           scheduledFrom: b.scheduledFrom,
           scheduledTill: b.scheduledTill || void 0,
           meetingPlace: b.place || void 0,
-          description: txt(description)
+          description: textToHtml(txt(description))
         });
         return json(200, { id: num(b.raynetId), url: rn.url("Meeting", b.raynetId), action: "updated", warnings: [] });
       } catch (e) {
@@ -819,7 +963,7 @@
       businessCase: num(b.businessCaseId),
       scheduledFrom: b.scheduledFrom,
       scheduledTill: b.scheduledTill || void 0,
-      description: txt(description)
+      description: textToHtml(txt(description))
     };
     const id = kind === "meeting" ? await rn.createMeeting({ ...data, meetingPlace: b.place || void 0 }) : await rn.createPhoneCall(data);
     return json(201, { id, kind, url: rn.url(kind === "meeting" ? "Meeting" : "PhoneCall", id), action: "created", ...report, warnings: [] });
@@ -830,23 +974,25 @@
     const { companyId, personId, report } = await resolveParties(rn, b, context);
     if (!companyId && !personId && !b.businessCaseId) throw new InputError("Vyberte firmu, osobu nebo OP, ke kter\xE9mu e-mail pat\u0159\xED");
     const warnings = [];
-    const id = await logEmail(rn, { ownerId, companyId, personId, businessCaseId: num(b.businessCaseId), subject: b.emailSubject, body: b.emailBody, date: b.emailDate }, warnings);
-    if (b.businessCaseId) await attachEml(rn, "businessCase", num(b.businessCaseId), b.eml, warnings);
+    const id = await logEmail(rn, { ownerId, companyId, personId, businessCaseId: num(b.businessCaseId), subject: b.emailSubject, body: b.emailBody, html: b.emailHtml, date: b.emailDate }, warnings);
     if (!id) throw new InputError(warnings.join(" "));
-    return json(201, { id, url: rn.url("Email", id), ...report, warnings });
+    if (b.businessCaseId) await attachEml(rn, "businessCase", num(b.businessCaseId), b.eml, warnings);
+    const filesAttached = b.businessCaseId ? await attachFiles(rn, "businessCase", num(b.businessCaseId), b.files, warnings) : await attachFiles(rn, "email", id, b.files, warnings);
+    return json(201, { id, url: rn.url("Email", id), filesAttached, ...report, warnings });
   });
   var sendlog = handler(async ({ request, context, rn }) => {
     var _a;
     const b = await request.json();
     const ownerId = await requireOwner(rn);
     const warnings = [];
-    const mail = { subject: b.emailSubject, body: b.emailBody, date: b.emailDate };
+    const mail = { subject: b.emailSubject, body: b.emailBody, html: b.emailHtml, date: b.emailDate };
     if (b.explicit) {
       const { companyId, personId, report } = await resolveParties(rn, b.explicit, context);
       const bcId = num(b.explicit.businessCaseId);
       if (!companyId && !personId && !bcId) return json(200, { logged: false, reason: "bez c\xEDle" });
       const id = await logEmail(rn, { ownerId, companyId, personId, businessCaseId: bcId, ...mail }, warnings);
-      return json(id ? 201 : 200, { logged: !!id, id, mode: "explicit", ...report, warnings });
+      const filesAttached = id ? bcId ? await attachFiles(rn, "businessCase", bcId, b.files, warnings) : await attachFiles(rn, "email", id, b.files, warnings) : 0;
+      return json(id ? 201 : 200, { logged: !!id, id, mode: "explicit", filesAttached, ...report, warnings });
     }
     if (!b.auto) return json(200, { logged: false, reason: "vypnuto" });
     for (const r of (b.recipients || []).slice(0, 10)) {
@@ -857,7 +1003,8 @@
       const companyId = ((_a = person == null ? void 0 : person.company) == null ? void 0 : _a.id) || (companies2.length === 1 ? companies2[0].id : null);
       if (!person && !companyId) continue;
       const id = await logEmail(rn, { ownerId, companyId, personId: person == null ? void 0 : person.id, ...mail }, warnings);
-      return json(id ? 201 : 200, { logged: !!id, id, mode: "auto", recipient: email, companyId, personId: (person == null ? void 0 : person.id) || null, warnings });
+      const filesAttached = id ? await attachFiles(rn, "email", id, b.files, warnings) : 0;
+      return json(id ? 201 : 200, { logged: !!id, id, mode: "auto", recipient: email, companyId, personId: (person == null ? void 0 : person.id) || null, filesAttached, warnings });
     }
     return json(200, { logged: false, reason: "\u017E\xE1dn\xFD zn\xE1m\xFD z\xE1kazn\xEDk mezi adres\xE1ty" });
   });

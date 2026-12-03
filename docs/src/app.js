@@ -27,6 +27,25 @@ Office.onReady((info) => {
   $("btnAresName").addEventListener("click", onAresName);
   $("ncName").addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), onAresName()));
   $("personPick").addEventListener("change", onPersonPick);
+  $("btnOtherPerson").addEventListener("click", () => {
+    S.otherPerson = true;
+    clearPersonFields();
+    $("btnOtherPerson").hidden = true;
+    $("personNew").hidden = false;
+    $("personPickWrap").hidden = true;
+    $("createPersonWrap").hidden = true;
+    $("personFields").hidden = false;
+    $("btnCancelOtherPerson").hidden = false;
+    $("personExisting").classList.add("replaced");
+    $("personExisting").title = "K záznamu se přiřadí nová osoba místo této";
+    $("npFirst").focus();
+  });
+  $("btnCancelOtherPerson").addEventListener("click", () => {
+    S.otherPerson = false;
+    $("personNew").hidden = true;
+    $("btnOtherPerson").hidden = false;
+    $("personExisting").classList.remove("replaced");
+  });
   $("createPerson").addEventListener("change", (e) => {
     $("personFields").hidden = !e.target.checked;
     if (e.target.checked) $("personGenericHint").hidden = true;
@@ -230,6 +249,12 @@ function switchTab(id) {
   $("ctx").hidden = id === "vAgenda";
   RN.status("");
   if (id === "vAgenda" && !S.agendaLoaded) loadAgenda();
+  // psaný e-mail: přílohy se mohly mezitím přidat → načíst znovu
+  if (id === "vLog" && S.info?.compose)
+    RN.listAttachments(Office.context.mailbox.item, true).then((list) => {
+      S.info.attachments = list;
+      renderAttachmentPicker("lAtt", list);
+    });
 }
 
 function prefillViews() {
@@ -272,6 +297,11 @@ function prefillViews() {
     $("mTill").value = RN.toLocalInput(new Date(start.getTime() + 3600e3));
     $("mDesc").value = RN.mailHeader(i);
   }
+
+  // Přílohy
+  renderAttachmentPicker("bcAtt", i.attachments);
+  renderAttachmentPicker("atAtt", i.attachments);
+  renderAttachmentPicker("lAtt", i.attachments);
 
   // Zalogovat (psaní)
   $("lPreview").value = `Předmět: ${i.subject}\n\n${RN.trimBody(i.body, 3000)}`;
@@ -318,11 +348,23 @@ async function loadContext(email, lookupPromise) {
       }
     }
   }
+  // Osoba: existující se ukáže, jinak je vždy možné ji vyplnit (i bez kontaktu z e-mailu)
+  S.otherPerson = false;
+  clearPersonFields();
   $("personExisting").hidden = !lk.person;
-  $("personNew").hidden = !!lk.person || !email;
+  $("personExisting").classList.remove("replaced");
+  $("btnOtherPerson").hidden = !lk.person;
+  $("btnCancelOtherPerson").hidden = true;
+  $("personNew").hidden = !!lk.person;
+  $("personGenericHint").hidden = true;
   if (lk.person) {
     $("personExisting").textContent = `✓ ${lk.person.name}${lk.person.company ? " · " + lk.person.company.name : ""} (v Raynetu)`;
-  } else if (email) {
+  } else if (!email) {
+    // bez kontaktu: osobu lze přidat ručně
+    $("createPerson").checked = false;
+    $("personFields").hidden = true;
+    onPersonPick();
+  } else {
     const { first, last } = RN.splitName(who?.name, email);
     $("npFirst").value = first;
     $("npLast").value = last;
@@ -330,6 +372,11 @@ async function loadContext(email, lookupPromise) {
     // Společné schránky (orders@, info@ …) nejsou osoby – zakládání osoby předem vypnout
     const generic = /^(info|office|orders?|order|sales|objednavky?|obchod|nakup|purchas\w*|buying|einkauf|verkauf|bestell\w*|kontakt|contact|mail|post|admin|support|servis|service|hello|team|ucetni|accounting|invoice\w*|faktur\w*|noreply|no-reply)([._-].*)?$/i;
     const isGeneric = generic.test(email.split("@")[0]);
+    if (isGeneric) {
+      // „Orders“, „Info“ apod. není jméno člověka
+      $("npFirst").value = "";
+      $("npLast").value = "";
+    }
     $("createPerson").checked = !isGeneric;
     $("personFields").hidden = isGeneric;
     $("personGenericHint").hidden = !isGeneric;
@@ -368,6 +415,11 @@ function fillCompanies(companies, fromLookup, suggestions = []) {
     : companies.length
       ? `${companies.length} výsledků hledání.`
       : "Nic nenalezeno.";
+}
+
+function clearPersonFields() {
+  for (const id of ["npTitleBefore", "npFirst", "npLast", "npTitleAfter", "npEmail", "npPhone", "npMobile", "npPosition"]) $(id).value = "";
+  $("createPersonWrap").hidden = false;
 }
 
 function onPersonPick() {
@@ -427,6 +479,7 @@ function applyAres(d) {
   $("ncStreet").value = d.address?.street || "";
   $("ncCity").value = d.address?.city || "";
   $("ncZip").value = d.address?.zipCode || "";
+  $("ncCountry").value = d.address?.country || "CZ";
   $("aresHint").textContent =
     "✓ Předvyplněno z ARES (v Raynetu zatím není). Údaje můžete upravit." +
     (d.vatGroup ? " Pozor: firma je členem skupiny DPH – vyplněno DIČ skupiny." : d.taxNumber ? "" : " DIČ v ARES není (firma není plátce DPH).");
@@ -492,7 +545,9 @@ async function onCompanySearch(ev) {
 }
 
 function prefillNewCompany(lk) {
-  for (const id of ["ncIco", "ncName", "ncDic", "ncWww", "ncStreet", "ncCity", "ncZip"]) $(id).value = "";
+  for (const id of ["ncIco", "ncName", "ncDic", "ncWww", "ncStreet", "ncCity", "ncZip", "ncEmail", "ncPhone"]) $(id).value = "";
+  const tld = (String(lk.domain || "").match(/\.([a-z]{2})$/) || [])[1];
+  $("ncCountry").value = { sk: "SK", at: "AT", de: "DE", pl: "PL", hu: "HU", ro: "RO", it: "IT", fr: "FR", nl: "NL", uk: "GB" }[tld] || "CZ";
   $("aresHint").textContent = "";
   $("aresList").hidden = true;
   if (lk.domain && !lk.freemail) {
@@ -525,7 +580,14 @@ function ctxPayload({ requireCompany = false } = {}) {
       regNumber: $("ncIco").value.replace(/\s/g, "") || null,
       taxNumber: $("ncDic").value.trim() || null,
       www: $("ncWww").value.trim() || null,
-      address: { street: $("ncStreet").value.trim() || null, city: $("ncCity").value.trim() || null, zipCode: $("ncZip").value.trim() || null },
+      email: $("ncEmail").value.trim() || null,
+      phone: $("ncPhone").value.trim() || null,
+      address: {
+        street: $("ncStreet").value.trim() || null,
+        city: $("ncCity").value.trim() || null,
+        zipCode: $("ncZip").value.trim() || null,
+        country: $("ncCountry").value || "CZ",
+      },
     };
   } else if (v) p.companyId = Number(v);
   else if (requireCompany) throw new Error("Vyberte firmu, nebo zvolte „Založit novou firmu“.");
@@ -534,16 +596,19 @@ function ctxPayload({ requireCompany = false } = {}) {
   const picked = !$("personPickWrap").hidden && $("personPick").value;
   if (picked) {
     p.personId = Number(picked);
-  } else if (lk?.person) {
+  } else if (lk?.person && !S.otherPerson) {
     // osobu přiřadíme jen pokud patří k vybrané firmě (nebo firma u osoby není známa)
     if (!lk.person.company || !p.companyId || lk.person.company.id === p.companyId) p.personId = lk.person.id;
-  } else if (lk?.email && $("createPerson").checked) {
-    if (!$("npLast").value.trim()) throw new Error("Vyplňte příjmení nové osoby, nebo zrušte „Založit osobu“.");
+  } else if ($("createPerson").checked || S.otherPerson) {
+    if (!$("npLast").value.trim()) throw new Error("Vyplňte příjmení osoby, nebo zrušte „Založit osobu v Raynetu“.");
     p.newPerson = {
+      titleBefore: $("npTitleBefore").value.trim(),
       firstName: $("npFirst").value.trim(),
       lastName: $("npLast").value.trim(),
+      titleAfter: $("npTitleAfter").value.trim(),
       email: $("npEmail").value.trim(),
       phone: $("npPhone").value.trim(),
+      mobile: $("npMobile").value.trim(),
       position: $("npPosition").value.trim() || "kontakt",
     };
   }
@@ -576,11 +641,44 @@ async function emlIfWanted(checkbox, warnings) {
   return { fileName: RN.cleanSubject(S.info.subject) || "email", base64: b64 };
 }
 
-const mailFields = () => ({
-  emailSubject: S.info.subject,
-  emailBody: S.info.body.slice(0, 10000),
-  emailDate: RN.toRaynet(S.info.date),
+const mailFields = (info = S.info) => ({
+  emailSubject: info.subject,
+  emailBody: info.body.slice(0, 10000),
+  emailHtml: String(info.html || "").slice(0, 300000), // formátovaný text pro Raynet (vyčistí se v lib/html.js)
+  emailDate: RN.toRaynet(info.date),
 });
+
+// ---- Přílohy e-mailu ----
+function renderAttachmentPicker(id, attachments) {
+  const box = $(id);
+  box.innerHTML = "";
+  const files = (attachments || []).filter((a) => !a.isInline);
+  if (!files.length) return;
+  if (!RN.canReadAttachments()) {
+    box.append(RN.el("div", { class: "hint" }, `E-mail má ${files.length} příloh(y) – v této verzi Outlooku je nelze nahrát do Raynetu automaticky.`));
+    return;
+  }
+  box.append(RN.el("div", { class: "att-title" }, `Přílohy e-mailu do Raynetu (${files.length})`));
+  for (const f of files) {
+    box.append(
+      RN.el(
+        "label",
+        { class: "check" },
+        RN.el("input", { type: "checkbox", "data-att-id": f.id, checked: f.size <= 20 * 1024 * 1024 }),
+        RN.el("span", { class: "att-name", title: f.name }, f.name),
+        RN.el("span", { class: "att-size" }, RN.fmtSize(f.size)),
+      ),
+    );
+  }
+}
+
+/** Vybrané přílohy ve formuláři → obsah pro Raynet. */
+async function selectedFiles(id, attachments, warnings) {
+  const ids = [...$(id).querySelectorAll("input[data-att-id]:checked")].map((i) => i.dataset.attId);
+  if (!ids.length) return [];
+  const chosen = (attachments || []).filter((a) => ids.includes(a.id));
+  return RN.getAttachmentFiles(chosen, warnings);
+}
 
 /** Podobnost názvů OP (0–1): shoda významných slov bez diakritiky. */
 function bcSimilarity(a, b) {
@@ -653,6 +751,7 @@ function submitBusinessCase(ev, force = false) {
       description: $("bcDesc").value,
       createEmailActivity: $("bcActivity").checked,
       eml: await emlIfWanted("bcEml", warnings),
+      files: await selectedFiles("bcAtt", S.info.attachments, warnings),
     };
     const res = await RN.api("POST", "/businesscase", body);
     showDone("✓ Obchodní případ vytvořen", res, warnings, `Otevřít ${res.code || "OP"} v Raynetu`);
@@ -674,6 +773,7 @@ function submitAttach(ev) {
       createEmailActivity: $("atActivity").checked,
       phaseId: $("atPhase").value || null,
       eml: await emlIfWanted("atEml", warnings),
+      files: await selectedFiles("atAtt", S.info.attachments, warnings),
     });
     showDone("✓ E-mail přidán k obchodnímu případu", res, warnings, `Otevřít ${res.code || "OP"} v Raynetu`);
   });
@@ -799,16 +899,15 @@ async function syncOnSend() {
 function submitLog(ev) {
   ev.preventDefault();
   run(ev.target, async () => {
-    const info = await RN.readItem(); // aktuální text psaného e-mailu
+    const info = await RN.readItem(); // aktuální text a přílohy psaného e-mailu
+    const warnings = [];
     const res = await RN.api("POST", "/emaillog", {
       ...ctxPayload(),
+      ...mailFields({ ...info, date: new Date() }),
       businessCaseId: $("lBc").value || null,
-      emailSubject: info.subject,
-      emailBody: info.body.slice(0, 10000),
-      emailDate: RN.toRaynet(new Date()),
+      files: await selectedFiles("lAtt", info.attachments, warnings),
     });
     // už zalogováno → při odeslání znovu neukládat (ani automaticky)
-    const warnings = [];
     try {
       await RN.setCustomProp("raynetLog", JSON.stringify({ skip: true }));
       $("lOnSend").checked = false;
@@ -922,6 +1021,7 @@ function showDone(title, res, warnings, linkLabel) {
   const report = $("report");
   report.innerHTML = "";
   if (res.company) report.append(RN.el("li", {}, `Firma${res.company.name ? " " + res.company.name : ""}: ${label[res.company.action](res.company)}`));
+  if (res.filesAttached) report.append(RN.el("li", {}, `Nahráno příloh: ${res.filesAttached}`));
   if (res.person) report.append(RN.el("li", {}, `Osoba${res.person.name ? " " + res.person.name : ""}: ${label[res.person.action](res.person)}`));
   $("doneLink").hidden = !res.url;
   $("doneNoLink").hidden = !!res.url;

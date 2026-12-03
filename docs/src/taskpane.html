@@ -106,33 +106,50 @@
         </div>
         <label for="ncStreet">Ulice</label>
         <input id="ncStreet" type="text" />
-        <div class="grid">
+        <div class="grid3">
           <div><label for="ncCity">Město</label><input id="ncCity" type="text" /></div>
           <div><label for="ncZip">PSČ</label><input id="ncZip" type="text" /></div>
+          <div><label for="ncCountry">Země</label>
+            <select id="ncCountry">
+              <option value="CZ" selected>Česko</option><option value="SK">Slovensko</option><option value="AT">Rakousko</option>
+              <option value="DE">Německo</option><option value="PL">Polsko</option><option value="HU">Maďarsko</option>
+              <option value="RO">Rumunsko</option><option value="IT">Itálie</option><option value="FR">Francie</option>
+              <option value="NL">Nizozemsko</option><option value="GB">Velká Británie</option><option value="US">USA</option>
+            </select></div>
+        </div>
+        <div class="grid">
+          <div><label for="ncEmail">E-mail firmy</label><input id="ncEmail" type="email" placeholder="info@…" /></div>
+          <div><label for="ncPhone">Telefon firmy</label><input id="ncPhone" type="tel" /></div>
         </div>
         <div class="hint">Údaje z ARES jsou jen předvyplnění – všechna pole můžete před uložením přepsat. Před založením se znovu ověří IČO, název a doména, existující firma se nezaloží podruhé.</div>
       </div>
 
       <label class="sub">Osoba</label>
       <div id="personExisting" class="pill" hidden></div>
+      <button id="btnOtherPerson" type="button" class="link-btn" hidden>➕ Přidat jinou osobu</button>
       <div id="personNew" hidden>
         <div id="personPickWrap" hidden>
           <div class="hint">Podle e-mailu nenalezena, ale v Raynetu jsou osoby se stejným jménem:</div>
           <select id="personPick"></select>
         </div>
         <label class="check" id="createPersonWrap"><input id="createPerson" type="checkbox" checked /> Založit osobu v Raynetu</label>
-        <div id="personGenericHint" class="hint" hidden>Společná schránka (např. orders@, info@) – osoba se nezakládá. Pokud chcete, zaškrtněte a vyplňte jméno konkrétního člověka.</div>
+        <div id="personGenericHint" class="hint" hidden>Společná schránka (např. orders@, info@) – osobu nezakládám automaticky. Zaškrtněte a vyplňte konkrétního člověka, pokud ho znáte.</div>
         <div id="personFields" class="box">
-          <div class="grid">
+          <div class="grid4">
+            <div><label for="npTitleBefore">Titul</label><input id="npTitleBefore" type="text" placeholder="Ing." /></div>
             <div><label for="npFirst">Jméno</label><input id="npFirst" type="text" /></div>
             <div><label for="npLast">Příjmení *</label><input id="npLast" type="text" /></div>
+            <div><label for="npTitleAfter">Za</label><input id="npTitleAfter" type="text" placeholder="Ph.D." /></div>
           </div>
           <label for="npEmail">E-mail</label>
           <input id="npEmail" type="email" />
           <div class="grid">
-            <div><label for="npPhone">Telefon</label><input id="npPhone" type="text" /></div>
-            <div><label for="npPosition">Pozice</label><input id="npPosition" type="text" placeholder="kontakt" /></div>
+            <div><label for="npPhone">Telefon</label><input id="npPhone" type="tel" /></div>
+            <div><label for="npMobile">Mobil</label><input id="npMobile" type="tel" /></div>
           </div>
+          <label for="npPosition">Pozice ve firmě</label>
+          <input id="npPosition" type="text" placeholder="např. nákupčí, vedoucí údržby" />
+          <button id="btnCancelOtherPerson" type="button" class="link-btn" hidden>Zrušit – ponechat původní osobu</button>
         </div>
       </div>
 
@@ -166,8 +183,9 @@
       </div>
       <label for="bcDesc">Popis</label>
       <textarea id="bcDesc" rows="6"></textarea>
+      <div id="bcAtt" class="att-pick"></div>
       <fieldset class="read-only-mail">
-        <label class="check"><input id="bcEml" type="checkbox" checked /> Přiložit e-mail (.eml vč. příloh)</label>
+        <label class="check"><input id="bcEml" type="checkbox" /> Přiložit i celý e-mail (.eml)</label>
         <label class="check"><input id="bcActivity" type="checkbox" checked /> Založit e-mailovou aktivitu</label>
       </fieldset>
       <button type="submit">Vytvořit obchodní případ</button>
@@ -178,8 +196,9 @@
       <label for="atBc">Obchodní případ *</label>
       <select id="atBc" class="bc-select" data-required="1"></select>
       <div class="hint">Zobrazují se otevřené OP vybrané firmy.</div>
+      <div id="atAtt" class="att-pick"></div>
       <fieldset>
-        <label class="check"><input id="atEml" type="checkbox" checked /> Přiložit e-mail (.eml vč. příloh)</label>
+        <label class="check"><input id="atEml" type="checkbox" /> Přiložit i celý e-mail (.eml)</label>
         <label class="check"><input id="atActivity" type="checkbox" checked /> Založit e-mailovou aktivitu k OP</label>
       </fieldset>
       <label for="atPhase">Posunout fázi OP</label>
@@ -242,6 +261,7 @@
       </div>
       <div id="lAutoInfo" class="hint"></div>
       <p class="hint">Nebo ho zalogujte hned, tak jak je teď napsaný:</p>
+      <div id="lAtt" class="att-pick"></div>
       <label for="lPreview">Náhled</label>
       <textarea id="lPreview" rows="7" readonly></textarea>
       <button type="submit">Zalogovat do Raynetu</button>

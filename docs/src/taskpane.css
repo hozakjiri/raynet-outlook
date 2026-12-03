@@ -26,7 +26,7 @@ header {
 header h1 { font-size: 15px; margin: 0; font-weight: 600; }
 
 label { display: block; margin: 10px 0 4px; font-weight: 600; }
-input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="date"], input[type="search"], select, textarea {
+input[type="text"], input[type="email"], input[type="tel"], input[type="password"], input[type="number"], input[type="date"], input[type="search"], select, textarea {
   width: 100%;
   padding: 6px 8px;
   border: 1px solid var(--line);
@@ -183,3 +183,17 @@ details.hint { margin-top: 8px; }
 details.hint summary { font-weight: 600; color: var(--black); }
 details.hint ol { padding-left: 18px; margin: 6px 0; }
 details.hint li { margin: 4px 0; }
+
+/* výběr příloh */
+.att-pick { margin: 10px 0 4px; }
+.att-pick .att-title { font-weight: 600; margin-bottom: 4px; }
+.att-pick label.check { margin: 3px 0; font-size: 12px; }
+.att-pick .att-size { color: var(--grey); margin-left: 4px; white-space: nowrap; }
+.att-pick .att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; display: inline-block; vertical-align: bottom; }
+
+.grid4 { display: grid; grid-template-columns: 0.8fr 1.3fr 1.5fr 0.8fr; gap: 6px; }
+.grid4 > div { min-width: 0; }
+button.link-btn { width: auto; background: none; color: var(--red); padding: 4px 0; margin: 4px 0 0; font-weight: 600; font-size: 12px; }
+button.link-btn:hover { background: none; text-decoration: underline; }
+
+.pill.replaced { text-decoration: line-through; opacity: .6; }
