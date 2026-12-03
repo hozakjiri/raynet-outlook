@@ -119,6 +119,11 @@
       }
       return data;
     }
+    async function securityInfo() {
+      var _a, _b;
+      const d = await call2("GET", "/security/info");
+      return { instance: d["X-Instance-Name"] || ((_a = d.data) == null ? void 0 : _a["X-Instance-Name"]) || null, username: d.username || ((_b = d.data) == null ? void 0 : _b.username) || null };
+    }
     const list = async (path, query) => (await call2("GET", path, { query: { limit: 20, ...query } })).data || [];
     async function findOwnerPersonId() {
       var _a, _b;
@@ -358,6 +363,7 @@
     }
     const businessCaseUrl = (id) => url("BusinessCase", id);
     return {
+      securityInfo,
       findOwnerPersonId,
       listPhases,
       findPersonByEmail,
@@ -721,6 +727,7 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     return async (request, context) => {
       try {
         const creds = credentials(request);
+        if (creds.token) creds.instance = await realInstance(creds) || creds.instance;
         const rn = createClient(creds);
         return await fn({ request, context, rn, creds });
       } catch (e) {
@@ -733,6 +740,20 @@ Content-Type: ${contentType || "application/octet-stream"}\r
         return json(500, { error: e.message || "Neo\u010Dek\xE1van\xE1 chyba" });
       }
     };
+  }
+  var instanceCache = /* @__PURE__ */ new Map();
+  async function realInstance(creds) {
+    const c = instanceCache.get(creds.token);
+    if (c && Date.now() - c.at < 60 * 60 * 1e3) return c.name;
+    try {
+      const { instance } = await createClient({ ...creds, instance: null }).securityInfo();
+      const name = instance && /^[a-z0-9._-]{1,64}$/i.test(instance) ? instance.toLowerCase() : null;
+      instanceCache.set(creds.token, { at: Date.now(), name });
+      return name;
+    } catch (e) {
+      if (e instanceof RaynetError && (e.status === 401 || e.status === 403)) throw e;
+      return null;
+    }
   }
   async function requireOwner(rn) {
     const ownerId = await rn.findOwnerPersonId();

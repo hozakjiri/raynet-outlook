@@ -143,6 +143,7 @@ async function onSaveSettings(ev) {
   try {
     const cfg = await RN.api("GET", "/config", null, s);
     if (!cfg.ownerId) throw new Error(`Uživatel ${cfg.user} v Raynetu nenalezen.`);
+    if (cfg.instance) s.instance = cfg.instance; // skutečná instance podle tokenu
     await RN.saveSettings(s);
     const first = !RN.settings;
     RN.settings = s;
@@ -190,7 +191,11 @@ async function init() {
   const firstEmail = S.info.external[0]?.email || "";
   const lookupP = firstEmail ? fetchLookup(firstEmail) : null;
   if (!S.config) S.config = await RN.api("GET", "/config");
-  if (!RN.settings.instance && S.config.instance) RN.settings.instance = S.config.instance;
+  // název instance pro odkazy podle tokenu – opraví i starou/špatnou hodnotu v Nastavení
+  if (S.config.instance && RN.settings.instance !== S.config.instance) {
+    RN.settings.instance = S.config.instance;
+    RN.saveSettings(RN.settings).catch(() => {});
+  }
   if (gen !== initGen) return;
 
   fillPhaseSelects();

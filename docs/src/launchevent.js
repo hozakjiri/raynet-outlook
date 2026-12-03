@@ -248,6 +248,13 @@
         return data;
       });
     }
+    function securityInfo() {
+      return __async(this, null, function* () {
+        var _a, _b;
+        const d = yield call("GET", "/security/info");
+        return { instance: d["X-Instance-Name"] || ((_a = d.data) == null ? void 0 : _a["X-Instance-Name"]) || null, username: d.username || ((_b = d.data) == null ? void 0 : _b.username) || null };
+      });
+    }
     const list = (path, query) => __async(this, null, function* () {
       return (yield call("GET", path, { query: __spreadValues({ limit: 20 }, query) })).data || [];
     });
@@ -535,6 +542,7 @@
     }
     const businessCaseUrl = (id) => url("BusinessCase", id);
     return {
+      securityInfo,
       findOwnerPersonId,
       listPhases,
       findPersonByEmail,
@@ -902,6 +910,7 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     return (request, context) => __async(this, null, function* () {
       try {
         const creds = credentials(request);
+        if (creds.token) creds.instance = (yield realInstance(creds)) || creds.instance;
         const rn = createClient(creds);
         return yield fn({ request, context, rn, creds });
       } catch (e) {
@@ -912,6 +921,22 @@ Content-Type: ${contentType || "application/octet-stream"}\r
         }
         context.error(e);
         return json(500, { error: e.message || "Neo\u010Dek\xE1van\xE1 chyba" });
+      }
+    });
+  }
+  var instanceCache = /* @__PURE__ */ new Map();
+  function realInstance(creds) {
+    return __async(this, null, function* () {
+      const c = instanceCache.get(creds.token);
+      if (c && Date.now() - c.at < 60 * 60 * 1e3) return c.name;
+      try {
+        const { instance } = yield createClient(__spreadProps(__spreadValues({}, creds), { instance: null })).securityInfo();
+        const name = instance && /^[a-z0-9._-]{1,64}$/i.test(instance) ? instance.toLowerCase() : null;
+        instanceCache.set(creds.token, { at: Date.now(), name });
+        return name;
+      } catch (e) {
+        if (e instanceof RaynetError && (e.status === 401 || e.status === 403)) throw e;
+        return null;
       }
     });
   }
