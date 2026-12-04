@@ -81,6 +81,36 @@
     return (String(email || "").split("@")[1] || "").toLowerCase().trim();
   }
   var phaseCache = /* @__PURE__ */ new Map();
+  var MAX_PARALLEL = 3;
+  var active = 0;
+  var queue = [];
+  var acquire = () => active < MAX_PARALLEL ? (active++, Promise.resolve()) : new Promise((r) => queue.push(r));
+  var release = () => {
+    const next = queue.shift();
+    if (next) next();
+    else active--;
+  };
+  var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function limitedFetch(url, init) {
+    const safe = init.method === "GET";
+    for (let attempt = 1; ; attempt++) {
+      await acquire();
+      let res, err;
+      try {
+        res = await fetch(url, init);
+      } catch (e) {
+        err = e;
+      } finally {
+        release();
+      }
+      const retryable = res && (res.status === 429 || safe && res.status >= 502 && res.status <= 504) || err && safe;
+      if (!retryable || attempt >= 4) {
+        if (err) throw err;
+        return res;
+      }
+      await sleep(400 * attempt + Math.random() * 300);
+    }
+  }
   function createClient({ instance, user, apiKey, token }) {
     const auth = token ? "Bearer " + token : "Basic " + textToBase64(`${user}:${apiKey}`);
     async function call2(method, path, { query, json: json2, form, raw } = {}) {
@@ -102,7 +132,7 @@
         headers["Content-Type"] = raw.contentType;
         body = raw.raw;
       }
-      const res = await fetch(url2.toString(), { method, headers, body });
+      const res = await limitedFetch(url2.toString(), { method, headers, body });
       const text = await res.text();
       let data;
       try {
@@ -112,6 +142,13 @@
       }
       if (res.status === 401 || res.status === 403) {
         throw new RaynetError("Neplatn\xE9 p\u0159ihla\u0161ovac\xED \xFAdaje k Raynetu (token / instance, e-mail, API kl\xED\u010D).", res.status, data);
+      }
+      if (res.status === 429) {
+        throw new RaynetError(
+          data.type === "RequestLimitReached" ? "Vy\u010Derp\xE1n denn\xED limit dotaz\u016F do Raynet API (24 000 za den pro celou firmu). Obnov\xED se o p\u016Flnoci UTC." : "Raynet je te\u010F p\u0159et\xED\u017Een\xFD (p\u0159\xEDli\u0161 mnoho dotaz\u016F najednou). Zkuste to pros\xEDm za p\xE1r sekund znovu.",
+          429,
+          data
+        );
       }
       if (!res.ok || data.success === false || data.success === "false") {
         const msg = data.translatedMessage || data.message || `Raynet ${method} ${path} \u2192 HTTP ${res.status}`;
@@ -285,9 +322,9 @@
       });
       return f.uuid;
     }
-    async function listBusinessCases(companyId, { active = true } = {}) {
+    async function listBusinessCases(companyId, { active: active2 = true } = {}) {
       const q = { company: companyId, limit: 50, sortColumn: "rowInfo.updatedAt", sortDirection: "DESC" };
-      if (active) q.status = "B_ACTIVE";
+      if (active2) q.status = "B_ACTIVE";
       return (await list("/businessCase/", q)).map(mapBusinessCase);
     }
     async function findBusinessCaseByCode(code) {
@@ -759,6 +796,8 @@ Content-Type: ${contentType || "application/octet-stream"}\r
           return json(e.status === 401 || e.status === 403 ? 401 : 502, { error: "Raynet: " + e.message });
         }
         context.error(e);
+        if (e instanceof TypeError && /fetch|network|load failed/i.test(e.message))
+          return json(503, { error: "Raynet te\u010F neodpov\u011Bd\u011Bl (kr\xE1tk\xFD v\xFDpadek spojen\xED nebo p\u0159et\xED\u017Een\xED). Zkuste to pros\xEDm znovu za p\xE1r sekund." });
         return json(500, { error: e.message || "Neo\u010Dek\xE1van\xE1 chyba" });
       }
     };

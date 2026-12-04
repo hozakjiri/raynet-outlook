@@ -54,7 +54,11 @@ RN.api = async (method, path, body, creds) => {
   try {
     ({ status, body: data } = await window.RNLocal.call(method, path.replace(/^\//, ""), body, headers));
   } catch (e) {
-    throw new Error("Nepodařilo se spojit s Raynetem: " + (e.message || e));
+    throw new Error(
+      typeof navigator !== "undefined" && navigator.onLine === false
+        ? "Počítač je offline – zkontrolujte připojení k internetu."
+        : "Raynet teď neodpověděl (krátký výpadek spojení nebo přetížení). Zkuste to prosím znovu za pár sekund.",
+    );
   }
   if (status === 401) throw new Error((data.error || "Neplatné přihlašovací údaje.") + " Upravte je v Nastavení (⚙).");
   if (status >= 400) throw new Error(data.error || `Chyba (${status})`);
