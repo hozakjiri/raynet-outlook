@@ -80,6 +80,8 @@ Office.onReady((info) => {
   $("lBc").addEventListener("change", updateCodeButton);
   $("lCodeBtn").addEventListener("click", insertCodeToSubject);
   $("tResolver").addEventListener("change", onResolverChange);
+  $("bcType").addEventListener("change", () => fillPhaseSelect($("bcPhase"), phasesForType($("bcType").value)));
+  $("atBc").addEventListener("change", fillAttachPhases);
   for (const id of ["lBc", "company", "personPick", "createPerson"]) $(id).addEventListener("change", () => $("lOnSend").checked && syncOnSend());
   $("aRefresh").addEventListener("click", loadAgenda);
   document.querySelectorAll('input[name="aRange"]').forEach((r) => r.addEventListener("change", loadAgenda));
@@ -257,12 +259,48 @@ function showMain() {
   $("main").hidden = false;
 }
 
+/** Stavy OP podle typu obchodu (každý typ má své stavy; bez typů se nabízejí všechny). */
+function phasesForType(typeId) {
+  const all = S.config.phases || [];
+  if (!(S.config.types || []).length || !all.some((p) => p.typeId)) return all;
+  if (!typeId) return all.filter((p) => !p.typeId);
+  return all.filter((p) => String(p.typeId) === String(typeId) || !p.typeId);
+}
+
+function fillPhaseSelect(sel, phases) {
+  const prev = sel.value;
+  sel.innerHTML = "";
+  if (sel.dataset.empty) sel.add(new Option(sel.dataset.empty, ""));
+  for (const p of phases) sel.add(new Option(p.probability != null ? `${p.name} (${p.probability} %)` : p.name, p.id));
+  if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+}
+
 function fillPhaseSelects() {
-  document.querySelectorAll(".phase-select").forEach((sel) => {
-    sel.innerHTML = "";
-    if (sel.dataset.empty) sel.add(new Option(sel.dataset.empty, ""));
-    for (const p of S.config.phases) sel.add(new Option(p.probability != null ? `${p.name} (${p.probability} %)` : p.name, p.id));
-  });
+  const types = S.config.types || [];
+  const sel = $("bcType");
+  sel.innerHTML = "";
+  for (const t of types) sel.add(new Option(t.name, t.id));
+  $("bcTypeWrap").hidden = !types.length;
+  if (types.length) {
+    const last = RN.settings.bcTypeId;
+    sel.value = types.some((t) => String(t.id) === String(last)) ? String(last) : String(types[0].id);
+  }
+  fillPhaseSelect($("bcPhase"), phasesForType(types.length ? sel.value : null));
+  fillAttachPhases();
+}
+
+/** K OP: nabízet jen stavy, které patří k typu vybraného OP. */
+function fillAttachPhases() {
+  const all = S.config.phases || [];
+  const typed = (S.config.types || []).length && all.some((p) => p.typeId);
+  const bc = (S.bcById || {})[$("atBc").value];
+  let list = all;
+  if (typed && bc) {
+    // typ OP; když ho Raynet v seznamu nevrátí, odvodí se ze současného stavu
+    const typeId = bc.typeId || all.find((p) => String(p.id) === String(bc.phaseId))?.typeId;
+    if (typeId) list = phasesForType(typeId);
+  }
+  fillPhaseSelect($("atPhase"), list);
 }
 
 function buildWho() {
@@ -576,12 +614,14 @@ function fillBcSelects(bcs) {
     sel.add(new Option(sel.dataset.required ? (bcs.length ? "— vyberte OP —" : "— firma nemá otevřené OP —") : "— bez OP —", ""));
     for (const b of bcs) {
       if (b.code) S.bcCodes[b.id] = b.code;
+      (S.bcById ||= {})[b.id] = b;
       sel.add(new Option(`${b.code ? b.code + " · " : ""}${b.name}${b.phase ? " (" + b.phase + ")" : ""}`, b.id));
     }
     if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
     else if (sel.dataset.required && bcs.length === 1) sel.value = String(bcs[0].id);
   });
   updateCodeButton();
+  fillAttachPhases();
 }
 
 async function onCompanySearch(ev) {
@@ -797,6 +837,7 @@ function submitBusinessCase(ev, force = false) {
       ...mailFields(),
       name: $("bcName").value.trim(),
       phaseId: $("bcPhase").value || null,
+      typeId: $("bcTypeWrap").hidden ? null : $("bcType").value || null,
       estimatedValue: $("bcValue").value || null,
       scheduledEnd: $("bcEnd").value || null,
       description: $("bcDesc").value,
@@ -805,6 +846,12 @@ function submitBusinessCase(ev, force = false) {
       files: await selectedFiles("bcAtt", S.info.attachments, warnings),
     };
     const res = await RN.api("POST", "/businesscase", body);
+    // naposledy použitý typ obchodu – příště předvybraný
+    const typeId = $("bcTypeWrap").hidden ? null : $("bcType").value;
+    if (typeId && String(RN.settings.bcTypeId) !== typeId) {
+      RN.settings.bcTypeId = typeId;
+      RN.saveSettings(RN.settings).catch(() => {});
+    }
     showDone("✓ Obchodní případ vytvořen", res, warnings, `Otevřít ${res.code || "OP"} v Raynetu`);
   });
 }
@@ -1175,11 +1222,13 @@ async function applyCodeBc() {
     await onCompanyChange();
   }
   if (bc.code) S.bcCodes[bc.id] = bc.code;
+  (S.bcById ||= {})[bc.id] = bc;
   document.querySelectorAll(".bc-select").forEach((sel) => {
     if (![...sel.options].some((o) => o.value === String(bc.id))) sel.add(new Option(`${bc.code} · ${bc.name}${bc.status && bc.status !== "B_ACTIVE" ? " (uzavřený)" : ""}`, bc.id));
     sel.value = String(bc.id);
   });
   updateCodeButton();
+  fillAttachPhases();
   if (S.info.mode === "compose" && $("lOnSend").checked) syncOnSend();
 }
 

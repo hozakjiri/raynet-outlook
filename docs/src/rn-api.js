@@ -136,9 +136,28 @@
       const c = phaseCache.get(cacheKey);
       if (c && Date.now() - c.at < 10 * 60 * 1e3) return c.data;
       const data = (await list("/businessCasePhase/", { limit: 100 })).filter((p) => !p.locked).map((p) => {
-        var _a;
-        return { id: p.id, name: p.code01 || p.strValue01 || `F\xE1ze ${p.id}`, probability: (_a = p.probability) != null ? _a : null };
+        var _a, _b, _c, _d;
+        return {
+          id: p.id,
+          name: p.code01 || p.strValue01 || p.value || `Stav ${p.id}`,
+          probability: (_a = p.probability) != null ? _a : null,
+          // při zapnutém rozšíření „Typy obchodu“ patří každý stav k jednomu typu
+          typeId: (_d = (_c = p.businessCaseTypeId) != null ? _c : (_b = p.businessCaseType) == null ? void 0 : _b.id) != null ? _d : typeof p.businessCaseType === "number" ? p.businessCaseType : null
+        };
       });
+      phaseCache.set(cacheKey, { at: Date.now(), data });
+      return data;
+    }
+    async function listTypes() {
+      const cacheKey = (instance || user) + "|types";
+      const c = phaseCache.get(cacheKey);
+      if (c && Date.now() - c.at < 10 * 60 * 1e3) return c.data;
+      let data = [];
+      try {
+        data = (await list("/businessCaseType/", { limit: 100 })).filter((t) => !t.locked && t.rowAccess !== "INVALID" && t["rowInfo.rowAccess"] !== "INVALID").map((t) => ({ id: t.id, name: t.code01 || t.value || t.name || `Typ ${t.id}` }));
+      } catch {
+        data = [];
+      }
       phaseCache.set(cacheKey, { at: Date.now(), data });
       return data;
     }
@@ -366,6 +385,7 @@
       securityInfo,
       findOwnerPersonId,
       listPhases,
+      listTypes,
       findPersonByEmail,
       findCompaniesForEmail,
       findCompanyByRegNumber,
@@ -436,7 +456,7 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     return null;
   }
   function mapBusinessCase(b) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
     if (!b) return null;
     return {
       id: b.id,
@@ -444,10 +464,12 @@ Content-Type: ${contentType || "application/octet-stream"}\r
       name: b.name,
       phase: ((_a = b.businessCasePhase) == null ? void 0 : _a.value) || ((_b = b.businessCasePhase) == null ? void 0 : _b.code01) || null,
       phaseId: (_d = (_c = b.businessCasePhase) == null ? void 0 : _c.id) != null ? _d : null,
-      totalAmount: (_e = b.totalAmount) != null ? _e : null,
+      typeId: (_f = (_e = b.businessCaseType) == null ? void 0 : _e.id) != null ? _f : typeof b.businessCaseType === "number" ? b.businessCaseType : null,
+      type: ((_g = b.businessCaseType) == null ? void 0 : _g.value) || ((_h = b.businessCaseType) == null ? void 0 : _h.code01) || null,
+      totalAmount: (_i = b.totalAmount) != null ? _i : null,
       scheduledEnd: b.scheduledEnd || null,
       status: b.status || null,
-      company: b.company ? { id: (_f = b.company.id) != null ? _f : b.company, name: b.company.name || null } : null
+      company: b.company ? { id: (_j = b.company.id) != null ? _j : b.company, name: b.company.name || null } : null
     };
   }
   var ACTIVITY_TYPES = { Task: "\xDAkol", Meeting: "Sch\u016Fzka", PhoneCall: "Telefon\xE1t", Email: "E-mail", Letter: "Dopis", Event: "Ud\xE1lost" };
@@ -867,8 +889,8 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     }
   }
   var config = handler(async ({ rn, creds }) => {
-    const [ownerId, phases] = await Promise.all([rn.findOwnerPersonId(), rn.listPhases()]);
-    return json(200, { ownerId, phases, user: creds.user, instance: creds.instance });
+    const [ownerId, phases, types] = await Promise.all([rn.findOwnerPersonId(), rn.listPhases(), rn.listTypes()]);
+    return json(200, { ownerId, phases, types, user: creds.user, instance: creds.instance });
   });
   var lookup = handler(async ({ request, rn }) => {
     const email = (request.query.get("email") || "").trim().toLowerCase();
@@ -960,22 +982,29 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     const ownerId = await requireOwner(rn);
     const { companyId, personId, report } = await resolveParties(rn, b, context);
     const value = num(b.estimatedValue);
-    const id = await rn.createBusinessCase(
-      Object.fromEntries(
-        Object.entries({
-          name: txt(b.name.trim(), 255),
-          company: companyId,
-          owner: ownerId,
-          person: personId || void 0,
-          businessCasePhase: num(b.phaseId),
-          estimatedValue: value,
-          totalAmount: value,
-          validFrom: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
-          scheduledEnd: b.scheduledEnd || void 0,
-          description: b.description ? textToHtml(txt(b.description)) : void 0
-        }).filter(([, v]) => v !== void 0)
-      )
+    const bcData = Object.fromEntries(
+      Object.entries({
+        name: txt(b.name.trim(), 255),
+        company: companyId,
+        owner: ownerId,
+        person: personId || void 0,
+        businessCaseType: num(b.typeId),
+        businessCasePhase: num(b.phaseId),
+        estimatedValue: value,
+        totalAmount: value,
+        validFrom: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+        scheduledEnd: b.scheduledEnd || void 0,
+        description: b.description ? textToHtml(txt(b.description)) : void 0
+      }).filter(([, v]) => v !== void 0)
     );
+    let id;
+    try {
+      id = await rn.createBusinessCase(bcData);
+    } catch (e) {
+      if (!bcData.businessCaseType || !(e instanceof RaynetError) || e.status !== 400) throw e;
+      delete bcData.businessCaseType;
+      id = await rn.createBusinessCase(bcData);
+    }
     const warnings = [];
     await attachEml(rn, "businessCase", id, b.eml, warnings);
     const filesAttached = await attachFiles(rn, "businessCase", id, b.files, warnings);

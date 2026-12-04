@@ -26,8 +26,8 @@ Doplněk pro Outlook (nový Outlook, Outlook na webu i klasický Outlook pro Win
 
 | Kde | Záložka | Co udělá |
 |---|---|---|
-| Čtení e-mailu | **Nový OP** | Založí obchodní případ (předmět, fáze, hodnota, termín, popis z e-mailu), přiloží .eml a založí e-mailovou aktivitu |
-| | **K OP** | Přidá e-mail k existujícímu OP (příloha .eml, e-mailová aktivita), volitelně **posune fázi OP** |
+| Čtení e-mailu | **Nový OP** | Založí obchodní případ (předmět, **typ obchodu** – Projekt / Prodej / Servis / Série, stav podle typu, hodnota, termín, popis z e-mailu), přiloží .eml a založí e-mailovou aktivitu. Naposledy použitý typ se příště předvybere |
+| | **K OP** | Přidá e-mail k existujícímu OP (příloha .eml, e-mailová aktivita), volitelně **změní stav OP** (nabízí jen stavy typu daného OP) |
 | | **Úkol** | Úkol s termínem (rychlé volby Dnes / Zítra / Za 3 dny / Za týden), prioritou a vazbou na firmu a OP. **Předání kolegovi**: volba „Řeší“ (uživatelé Raynetu), do úkolu se vloží celý formátovaný e-mail a vybrané přílohy |
 | | **Schůzka** | Schůzka nebo telefonát v Raynetu; schůzku zároveň **otevře v kalendáři Outlooku** s pozvánkou kontaktu |
 | Psaní e-mailu | **Zalogovat** | Uloží psaný e-mail jako e-mailovou aktivitu k firmě, osobě a OP |
@@ -68,7 +68,7 @@ Odeslání e-mailu ──►  docs/src/launchevent.js (OnMessageSend) ──► 
 
 | Operace (lib/handlers.js) | Raynet volání |
 |---|---|
-| `GET /api/config` | `userAccount` (vlastník), `businessCasePhase` |
+| `GET /api/config` | `userAccount` (vlastník), `businessCasePhase` (stavy s typem), `businessCaseType` |
 | `GET /api/lookup?email=` | `person?contactInfo.email`, `company?primaryAddress-contactInfo.email/www` |
 | `GET /api/companies?q=` | `company?name[LIKE_NOCASE]` |
 | `GET /api/ares?ico=` | ARES + `company?regNumber` |

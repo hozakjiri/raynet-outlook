@@ -179,7 +179,11 @@
         <ul id="bcDupList"></ul>
         <button id="bcDupCreate" type="button" class="secondary small">Přesto vytvořit nový OP</button>
       </div>
-      <label for="bcPhase">Fáze</label>
+      <div id="bcTypeWrap" hidden>
+        <label for="bcType">Typ obchodu</label>
+        <select id="bcType"></select>
+      </div>
+      <label for="bcPhase">Stav</label>
       <select id="bcPhase" class="phase-select"></select>
       <div class="grid">
         <div><label for="bcValue">Odhad. hodnota (Kč)</label><input id="bcValue" type="number" min="0" step="1000" /></div>
@@ -205,7 +209,7 @@
         <label class="check"><input id="atEml" type="checkbox" /> Přiložit i celý e-mail (.eml)</label>
         <label class="check"><input id="atActivity" type="checkbox" checked /> Založit e-mailovou aktivitu k OP</label>
       </fieldset>
-      <label for="atPhase">Posunout fázi OP</label>
+      <label for="atPhase">Změnit stav OP</label>
       <select id="atPhase" class="phase-select" data-empty="— neměnit —"></select>
       <button type="submit">Přidat k obchodnímu případu</button>
     </form>
