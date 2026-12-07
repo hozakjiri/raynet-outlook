@@ -28,7 +28,7 @@ Doplněk pro Outlook (nový Outlook, Outlook na webu i klasický Outlook pro Win
 |---|---|---|
 | Čtení e-mailu | **Nový OP** | Založí obchodní případ (předmět, **typ obchodu** – Projekt / Prodej / Servis / Série, stav podle typu, hodnota, termín, popis z e-mailu), přiloží .eml a založí e-mailovou aktivitu. Naposledy použitý typ se příště předvybere |
 | | **K OP** | Přidá e-mail k existujícímu OP (příloha .eml, e-mailová aktivita), volitelně **změní stav OP** (nabízí jen stavy typu daného OP) |
-| | **Úkol** | Úkol s termínem (rychlé volby Dnes / Zítra / Za 3 dny / Za týden), prioritou a vazbou na firmu a OP. **Předání kolegovi**: volba „Řeší“ (uživatelé Raynetu), do úkolu se vloží celý formátovaný e-mail a vybrané přílohy |
+| | **Úkol** | Jako v Raynetu: Předmět, **Zadavatel ⇄ Řešitel** (kolegové z Raynetu, tlačítko pro prohození), Termín (rychlé volby Dnes / Zítra / Za 3 dny / Za týden), Priorita, **Naplánovat v kalendáři** od–do, **Kategorie**, Obchodní případ, Zadání (volitelně celý formátovaný e-mail + přílohy), **Štítky**, **Soukromý úkol**, **Hotovo** s Řešením |
 | | **Schůzka** | Schůzka nebo telefonát v Raynetu; schůzku zároveň **otevře v kalendáři Outlooku** s pozvánkou kontaktu |
 | Psaní e-mailu | **Zalogovat** | Uloží psaný e-mail jako e-mailovou aktivitu k firmě, osobě a OP |
 | | Úkol, Schůzka | jako výše |
@@ -68,7 +68,7 @@ Odeslání e-mailu ──►  docs/src/launchevent.js (OnMessageSend) ──► 
 
 | Operace (lib/handlers.js) | Raynet volání |
 |---|---|
-| `GET /api/config` | `userAccount` (vlastník), `businessCasePhase` (stavy s typem), `businessCaseType` |
+| `GET /api/config` | `userAccount` (vlastník), `businessCasePhase` (stavy s typem), `businessCaseType`, `activityCategory` |
 | `GET /api/lookup?email=` | `person?contactInfo.email`, `company?primaryAddress-contactInfo.email/www` |
 | `GET /api/companies?q=` | `company?name[LIKE_NOCASE]` |
 | `GET /api/ares?ico=` | ARES + `company?regNumber` |
@@ -76,7 +76,7 @@ Odeslání e-mailu ──►  docs/src/launchevent.js (OnMessageSend) ──► 
 | `GET /api/agenda?from=&till=` | `activity?owner-id&scheduledFrom[GE/LE]` |
 | `POST /api/businesscase` | (`company`, `person`) → `PUT businessCase`, `fileUpload` + `attachment`, `PUT email` |
 | `POST /api/attach` | `fileUpload` + `attachment`, `PUT email`, `POST businessCase/{id}` (fáze) |
-| `POST /api/task` | `PUT task` (`resolver` = kolega), `fileUpload` + `attachment/task` |
+| `POST /api/task` | `PUT task` (`owner` = zadavatel, `resolver` = řešitel, `category`, `scheduledFrom/Till`, `tags`), `POST task/{id}` (soukromý / hotovo), `fileUpload` + `attachment/task` |
 | `GET /api/bcbycode?code=` | `businessCase?code=` |
 | `GET /api/users` | `userAccount` (seznam kolegů) |
 | `GET /api/overdue?today=` | `task?owner-id&deadline[LT]`, `task?personFilter&deadline[LT]` |

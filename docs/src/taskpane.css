@@ -211,3 +211,9 @@ button.link-btn:hover { background: none; text-decoration: underline; }
 .overdue .ag-item { border-top: 1px solid #f3d0d0; padding-top: 6px; margin-top: 6px; }
 .overdue .late { color: #b42318; font-weight: 600; }
 .task-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+
+/* Úkol: Zadavatel ⇄ Řešitel jako v Raynetu */
+.swap-grid { display: grid; grid-template-columns: 1fr auto 1fr; gap: 6px; align-items: end; }
+.swap-grid > div { min-width: 0; }
+.swap { padding: 6px 8px; min-width: 0; margin-bottom: 2px; background: #fff; color: #333; border: 1px solid #c8c8c8; }
+.swap:hover { background: #f2f2f2; }

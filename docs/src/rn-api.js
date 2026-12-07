@@ -185,6 +185,19 @@
       phaseCache.set(cacheKey, { at: Date.now(), data });
       return data;
     }
+    async function listActivityCategories() {
+      const cacheKey = (instance || user) + "|actcat";
+      const c = phaseCache.get(cacheKey);
+      if (c && Date.now() - c.at < 10 * 60 * 1e3) return c.data;
+      let data = [];
+      try {
+        data = (await list("/activityCategory/", { limit: 200 })).filter((t) => !t.locked && t.rowAccess !== "INVALID" && t["rowInfo.rowAccess"] !== "INVALID").map((t) => ({ id: t.id, name: t.code01 || t.value || `Kategorie ${t.id}` }));
+      } catch {
+        data = [];
+      }
+      phaseCache.set(cacheKey, { at: Date.now(), data });
+      return data;
+    }
     async function listTypes() {
       const cacheKey = (instance || user) + "|types";
       const c = phaseCache.get(cacheKey);
@@ -423,6 +436,7 @@
       findOwnerPersonId,
       listPhases,
       listTypes,
+      listActivityCategories,
       findPersonByEmail,
       findCompaniesForEmail,
       findCompanyByRegNumber,
@@ -928,8 +942,8 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     }
   }
   var config = handler(async ({ rn, creds }) => {
-    const [ownerId, phases, types] = await Promise.all([rn.findOwnerPersonId(), rn.listPhases(), rn.listTypes()]);
-    return json(200, { ownerId, phases, types, user: creds.user, instance: creds.instance });
+    const [ownerId, phases, types, categories] = await Promise.all([rn.findOwnerPersonId(), rn.listPhases(), rn.listTypes(), rn.listActivityCategories()]);
+    return json(200, { ownerId, phases, types, categories, user: creds.user, instance: creds.instance });
   });
   var lookup = handler(async ({ request, rn }) => {
     const email = (request.query.get("email") || "").trim().toLowerCase();
@@ -1083,20 +1097,38 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     const mail = b.includeEmail ? toRaynetHtml({ html: b.emailHtml, text: b.emailBody }) : "";
     const mailHead = b.includeEmail ? `<p><b>E-mail:</b> ${escapeHtmlLite(b.emailSubject || "")}${b.emailFrom ? " \u2013 od " + escapeHtmlLite(b.emailFrom) : ""}</p>` : "";
     const description = [note, mail ? "<hr>" + mailHead + mail : ""].filter(Boolean).join("") || void 0;
-    const resolver = num(b.resolverId) || ownerId;
+    const DT = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+    for (const k of ["deadline", "scheduledFrom", "scheduledTill", "completed"])
+      if (b[k] && !DT.test(b[k])) throw new InputError("Neplatn\xE9 datum: " + k);
+    if (b.scheduledFrom && b.scheduledTill && b.scheduledTill < b.scheduledFrom) throw new InputError("Konec napl\xE1nov\xE1n\xED je d\u0159\xEDv ne\u017E za\u010D\xE1tek.");
+    const assigner = num(b.ownerId) || ownerId;
+    const resolver = num(b.resolverId) || assigner;
+    const tags = (Array.isArray(b.tags) ? b.tags : String(b.tags || "").split(",")).map((t) => txt(String(t).trim(), 60)).filter(Boolean).slice(0, 20);
     const id = await rn.createTask({
       title: txt(b.title.trim(), 255),
-      priority: b.priority || "DEFAULT",
-      owner: ownerId,
+      priority: ["MINOR", "DEFAULT", "CRITICAL"].includes(b.priority) ? b.priority : "DEFAULT",
+      category: num(b.categoryId),
+      owner: assigner,
       resolver,
       deadline: b.deadline,
       scheduledFrom: b.scheduledFrom || void 0,
+      scheduledTill: b.scheduledTill || void 0,
+      completed: b.completed || void 0,
+      solution: b.completed && b.solution ? textToHtml(txt(b.solution)) : void 0,
+      tags: tags.length ? tags : void 0,
       company: companyId || void 0,
       person: personId || void 0,
       businessCase: num(b.businessCaseId),
       description
     });
     const warnings = [];
+    if (b.personal || b.completed) {
+      try {
+        await rn.updateTask(id, { ...b.personal ? { personal: true } : {}, ...b.completed ? { status: "COMPLETED", completed: b.completed } : {} });
+      } catch (e) {
+        warnings.push("\xDAkol je zalo\u017Een\xFD, ale " + (b.personal ? "soukrom\xED" : "dokon\u010Den\xED") + " se nepoda\u0159ilo nastavit: " + e.message);
+      }
+    }
     const filesAttached = await attachFiles(rn, "task", id, b.files, warnings);
     await attachEml(rn, "task", id, b.eml, warnings);
     return json(201, { id, url: rn.url("Task", id), handedOver: resolver !== ownerId, filesAttached, ...report, warnings });

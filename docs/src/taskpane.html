@@ -216,11 +216,14 @@
 
     <!-- Úkol -->
     <form id="vTask" class="view" hidden novalidate>
-      <label for="tTitle">Úkol *</label>
+      <label for="tTitle">Předmět *</label>
       <input id="tTitle" type="text" maxlength="255" />
-      <label for="tResolver">Řeší</label>
-      <select id="tResolver"><option value="">já</option></select>
-      <div id="tResolverHint" class="hint" hidden>Úkol se v Raynetu objeví vybranému kolegovi – s textem e-mailu a vybranými přílohami. E-mail mu nemusíte přeposílat.</div>
+      <div class="swap-grid">
+        <div><label for="tOwner">Zadavatel</label><select id="tOwner"></select></div>
+        <button type="button" id="tSwap" class="swap" title="Prohodit zadavatele a řešitele">⇄</button>
+        <div><label for="tResolver">Řešitel</label><select id="tResolver"></select></div>
+      </div>
+      <div id="tResolverHint" class="hint" hidden>Úkol se v Raynetu objeví řešiteli – s textem e-mailu a vybranými přílohami. E-mail mu nemusíte přeposílat.</div>
       <div class="grid">
         <div><label for="tDeadline">Termín *</label><input id="tDeadline" type="datetime-local" /></div>
         <div><label for="tPriority">Priorita</label>
@@ -232,12 +235,29 @@
         <button type="button" class="chip" data-days="3">Za 3 dny</button>
         <button type="button" class="chip" data-days="7">Za týden</button>
       </div>
-      <label for="tBc">Obchodní případ</label>
-      <select id="tBc" class="bc-select"></select>
-      <label for="tDesc">Poznámka</label>
+      <label class="check"><input id="tSchedule" type="checkbox" /> Naplánovat v kalendáři</label>
+      <div id="tScheduleBox" class="grid" hidden>
+        <div><label for="tFrom">Od</label><input id="tFrom" type="datetime-local" /></div>
+        <div><label for="tTill">Do</label><input id="tTill" type="datetime-local" /></div>
+      </div>
+      <div class="grid">
+        <div><label for="tCategory">Kategorie</label><select id="tCategory"><option value="">—</option></select></div>
+        <div><label for="tBc">Obchodní případ</label><select id="tBc" class="bc-select"></select></div>
+      </div>
+      <label for="tDesc">Zadání</label>
       <textarea id="tDesc" rows="4"></textarea>
-      <label class="check read-only-mail" id="tMailWrap"><input id="tMail" type="checkbox" checked /> Vložit do úkolu celý e-mail (formátovaný)</label>
+      <label class="check read-only-mail" id="tMailWrap"><input id="tMail" type="checkbox" checked /> Vložit do zadání celý e-mail (formátovaný)</label>
       <div id="tAtt" class="att-pick"></div>
+      <label for="tTags">Štítky</label>
+      <input id="tTags" type="text" placeholder="oddělte čárkou" />
+      <div class="grid">
+        <label class="check"><input id="tPersonal" type="checkbox" /> Soukromý úkol</label>
+        <label class="check"><input id="tDone" type="checkbox" /> Hotovo</label>
+      </div>
+      <div id="tSolutionBox" hidden>
+        <label for="tSolution">Řešení</label>
+        <textarea id="tSolution" rows="2"></textarea>
+      </div>
       <button type="submit" id="tSubmit">Vytvořit úkol</button>
     </form>
 

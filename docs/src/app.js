@@ -87,8 +87,28 @@ Office.onReady((info) => {
   document.querySelectorAll('input[name="aRange"]').forEach((r) => r.addEventListener("change", loadAgenda));
   document.querySelectorAll('input[name="mKind"]').forEach((r) => r.addEventListener("change", onKindChange));
   document.querySelectorAll("#vTask .chip").forEach((b) =>
-    b.addEventListener("click", () => ($("tDeadline").value = RN.toLocalInput(daysFromNow(Number(b.dataset.days), 9)))),
+    b.addEventListener("click", () => {
+      $("tDeadline").value = RN.toLocalInput(daysFromNow(Number(b.dataset.days), 9));
+      if ($("tSchedule").checked) syncSchedule(true);
+    }),
   );
+  $("tOwner").addEventListener("change", onResolverChange);
+  $("tSwap").addEventListener("click", () => {
+    const o = $("tOwner").value;
+    $("tOwner").value = $("tResolver").value;
+    $("tResolver").value = o;
+    onResolverChange();
+  });
+  $("tSchedule").addEventListener("change", () => {
+    $("tScheduleBox").hidden = !$("tSchedule").checked;
+    if ($("tSchedule").checked) syncSchedule(!$("tFrom").value);
+  });
+  $("tFrom").addEventListener("change", () => {
+    const f = RN.fromLocalInput($("tFrom").value);
+    const t = RN.fromLocalInput($("tTill").value);
+    if (f && (!t || t <= f)) $("tTill").value = RN.toLocalInput(new Date(f.getTime() + 60 * 60 * 1000));
+  });
+  $("tDone").addEventListener("change", () => ($("tSolutionBox").hidden = !$("tDone").checked));
 
   RN.settings = RN.loadSettings();
   if (!RN.settings) showSettings(false);
@@ -355,15 +375,7 @@ function prefillViews() {
   $("bcName").value = subj;
   $("bcDesc").value = mailText;
 
-  // Úkol
-  $("tTitle").value = i.mode === "read" ? `Vyřídit: ${subj}` : subj;
-  $("tDeadline").value = RN.toLocalInput(daysFromNow(1, 9));
-  // čtený e-mail: celý formátovaný e-mail jde do úkolu přes zaškrtávátko, sem jen poznámka
-  $("tDesc").value = i.mode === "read" ? "" : i.mode === "appointment" ? RN.trimBody(i.body, 1500) : RN.mailHeader(i) + "\n\n" + RN.trimBody(i.body, 1500);
-  $("tMailWrap").hidden = i.mode !== "read";
-  $("tMail").checked = i.mode === "read";
-  $("tResolver").value = "";
-  onResolverChange();
+  resetTaskForm();
 
   // Schůzka
   if (i.mode === "appointment") {
@@ -886,20 +898,40 @@ function submitTask(ev) {
     const warnings = [];
     const includeEmail = S.info.mode === "read" && $("tMail").checked;
     const from = S.info.people.find((p) => p.role === "odesílatel");
+    let scheduledFrom = null,
+      scheduledTill = null;
+    if ($("tSchedule").checked) {
+      const f = RN.fromLocalInput($("tFrom").value);
+      const t = RN.fromLocalInput($("tTill").value);
+      if (!f) throw new Error("Vyplňte, od kdy je úkol naplánovaný v kalendáři.");
+      if (t && t < f) throw new Error("Konec naplánování je dřív než začátek.");
+      scheduledFrom = RN.toRaynet(f);
+      scheduledTill = RN.toRaynet(t || new Date(f.getTime() + 60 * 60 * 1000));
+    }
     const res = await RN.api("POST", "/task", {
       ...ctxPayload(),
       title: $("tTitle").value.trim(),
       deadline: RN.toRaynet(deadline),
       priority: $("tPriority").value,
+      categoryId: $("tCategory").value || null,
       businessCaseId: $("tBc").value || null,
+      ownerId: $("tOwner").value || null,
       resolverId: $("tResolver").value || null,
+      scheduledFrom,
+      scheduledTill,
+      tags: $("tTags").value.split(",").map((x) => x.trim()).filter(Boolean),
+      personal: $("tPersonal").checked,
+      completed: $("tDone").checked ? RN.toRaynet(new Date()) : null,
+      solution: $("tDone").checked ? $("tSolution").value : "",
       description: $("tDesc").value,
       includeEmail,
       ...(includeEmail ? { ...mailFields(), emailFrom: from ? `${from.name ? from.name + " " : ""}<${from.email}>` : null } : {}),
       files: S.info.mode === "read" ? await selectedFiles("tAtt", S.info.attachments, warnings) : [],
     });
-    const who = $("tResolver").value ? $("tResolver").selectedOptions[0].text : null;
-    showDone(who ? `✓ Úkol předán: ${who}` : "✓ Úkol vytvořen", res, warnings, "Otevřít úkol");
+    const me = String(S.config.ownerId);
+    const who = $("tResolver").value && $("tResolver").value !== me ? $("tResolver").selectedOptions[0].text : null;
+    showDone(who ? `✓ Úkol předán: ${who}` : $("tDone").checked ? "✓ Úkol zapsán jako hotový" : "✓ Úkol vytvořen", res, warnings, "Otevřít úkol");
+    resetTaskForm();
   });
 }
 
@@ -1259,25 +1291,79 @@ async function insertCodeToSubject() {
 
 // ============================== PŘEDÁNÍ ÚKOLU ==============================
 
+/** Formulář úkolu do výchozího stavu (při načtení e-mailu i po uložení úkolu). */
+function resetTaskForm() {
+  const i = S.info;
+  const subj = RN.cleanSubject(i.subject);
+  $("tTitle").value = i.mode === "read" ? `Vyřídit: ${subj}` : subj;
+  $("tDeadline").value = RN.toLocalInput(daysFromNow(1, 9));
+  $("tPriority").value = "DEFAULT";
+  $("tCategory").value = "";
+  $("tOwner").value = $("tResolver").value = String(S.config?.ownerId ?? "");
+  // čtený e-mail: celý formátovaný e-mail jde do úkolu přes zaškrtávátko, sem jen poznámka
+  $("tDesc").value = i.mode === "read" ? "" : i.mode === "appointment" ? RN.trimBody(i.body, 1500) : RN.mailHeader(i) + "\n\n" + RN.trimBody(i.body, 1500);
+  $("tMailWrap").hidden = i.mode !== "read";
+  $("tMail").checked = i.mode === "read";
+  fillTaskPeople();
+  fillTaskCategories();
+  $("tSchedule").checked = false;
+  $("tScheduleBox").hidden = true;
+  $("tFrom").value = $("tTill").value = "";
+  $("tTags").value = "";
+  $("tPersonal").checked = $("tDone").checked = false;
+  $("tSolution").value = "";
+  $("tSolutionBox").hidden = true;
+  onResolverChange();
+}
+
+/** Zadavatel / Řešitel: já + kolegové z Raynetu (výchozí obojí já). */
+function fillTaskPeople() {
+  const me = String(S.config?.ownerId ?? "");
+  for (const id of ["tOwner", "tResolver"]) {
+    const sel = $(id);
+    const prev = sel.value;
+    sel.innerHTML = "";
+    const meUser = (S.users || []).find((u) => String(u.personId) === me);
+    sel.add(new Option(meUser ? `${meUser.name} (já)` : "já", me));
+    for (const u of S.users || []) if (String(u.personId) !== me) sel.add(new Option(u.name, u.personId));
+    sel.value = [...sel.options].some((o) => o.value === prev) ? prev : me;
+  }
+}
+
+function fillTaskCategories() {
+  const sel = $("tCategory");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  sel.add(new Option("—", ""));
+  for (const c of S.config?.categories || []) sel.add(new Option(c.name, c.id));
+  sel.value = [...sel.options].some((o) => o.value === prev) ? prev : "";
+  sel.closest("div").hidden = !(S.config?.categories || []).length;
+}
+
+/** Naplánování v kalendáři: podle termínu (hodina před termínem až termín). */
+function syncSchedule(force) {
+  const d = RN.fromLocalInput($("tDeadline").value);
+  if (!d || !force) return;
+  $("tFrom").value = RN.toLocalInput(new Date(d.getTime() - 60 * 60 * 1000));
+  $("tTill").value = RN.toLocalInput(d);
+}
+
 async function loadUsers() {
   try {
     const r = await RN.api("GET", "/users");
     S.users = r.users;
-    const sel = $("tResolver");
-    const prev = sel.value;
-    sel.innerHTML = "";
-    sel.add(new Option("já", ""));
-    for (const u of r.users) if (u.personId !== r.me) sel.add(new Option(u.name, u.personId));
-    sel.value = prev;
   } catch {
     S.users = []; // bez práva číst uživatele – zůstane jen „já“
   }
+  fillTaskPeople();
+  onResolverChange();
 }
 
 function onResolverChange() {
-  const other = !!$("tResolver").value;
+  const me = String(S.config?.ownerId ?? "");
+  const other = !!$("tResolver").value && $("tResolver").value !== me;
   $("tResolverHint").hidden = !other;
-  $("tSubmit").textContent = other ? "Předat kolegovi" : "Vytvořit úkol";
+  $("tSubmit").textContent = other ? "Předat řešiteli" : "Vytvořit úkol";
   if (S.info?.mode === "read") {
     const subj = RN.cleanSubject(S.info.subject);
     const t = $("tTitle").value;
