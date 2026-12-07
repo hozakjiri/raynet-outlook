@@ -1046,6 +1046,7 @@ function submitLog(ev) {
     const res = await RN.api("POST", "/emaillog", {
       ...ctxPayload(),
       ...mailFields({ ...info, date: new Date() }),
+      compose: true,
       businessCaseId: $("lBc").value || null,
       files: await selectedFiles("lAtt", info.attachments, warnings),
     });
@@ -1393,6 +1394,8 @@ function showDone(title, res, warnings, linkLabel) {
   const report = $("report");
   report.innerHTML = "";
   if (res.company) report.append(RN.el("li", {}, `Firma${res.company.name ? " " + res.company.name : ""}: ${label[res.company.action](res.company)}`));
+  if (res.emailLinked) report.append(RN.el("li", {}, "E-mail: připojen ten, který Raynet už má ze synchronizace pošty (s formátováním a přílohami) – žádná kopie"));
+  else if (res.emailLinked === false) report.append(RN.el("li", {}, "E-mail: v Raynetu zatím nebyl, uložen jako textová kopie"));
   if (res.filesAttached) report.append(RN.el("li", {}, `Nahráno příloh: ${res.filesAttached}`));
   if (res.person) report.append(RN.el("li", {}, `Osoba${res.person.name ? " " + res.person.name : ""}: ${label[res.person.action](res.person)}`));
   $("doneLink").hidden = !res.url;

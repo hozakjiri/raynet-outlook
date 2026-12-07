@@ -20,6 +20,7 @@ Doplněk pro Outlook (nový Outlook, Outlook na webu i klasický Outlook pro Win
 - **Připnutý panel** (📌) se při výběru jiného e-mailu sám načte znovu.
 - **Varování před duplicitním OP**: když má firma otevřený OP s podobným názvem, doplněk nabídne přidat e-mail k němu.
 - Dotazy do Raynetu při dohledání kontaktu běží souběžně.
+- **E-maily bez nepořádku:** Raynet z e-mailu uloženého přes API („Nepodporovaný e-mail“) odstraní veškeré formátování i řádky. Doplněk proto nejdřív hledá stejný e-mail, který Raynet už má ze **synchronizace pošty** (zdroj „Inbox & Outbox“, stav Realizován, stejný předmět, ±3 dny), a jen ho **připojí ke klientovi a OP** – s původním formátováním a přílohami, bez kopie a bez nahrávání příloh znovu. Kopii založí jen tehdy, když e-mail v Raynetu ještě není (a pak jen poslední zprávu z vlákna).
 - **Číslo OP v e-mailu** (např. `OP-26-148` v předmětu nebo textu): doplněk OP najde, předvybere jeho firmu a OP a u čteného e-mailu otevře záložku **K OP**. Při psaní nabídne **vložit číslo OP do předmětu**, takže se odpovědi zákazníka samy spárují. Při odeslání (zvoleném i automatickém) jde e-mail s číslem OP k tomuto OP, i když adresát v Raynetu není.
 
 ### Akce
@@ -82,7 +83,7 @@ Odeslání e-mailu ──►  docs/src/launchevent.js (OnMessageSend) ──► 
 | `GET /api/overdue?today=` | `task?owner-id&deadline[LT]`, `task?personFilter&deadline[LT]` |
 | `POST /api/taskupdate` | `POST task/{id}` (`status: COMPLETED` / nový `deadline`) |
 | `POST /api/meeting` | `PUT meeting` / `PUT phonecall`, aktualizace `POST meeting/{id}` |
-| `POST /api/emaillog` | `PUT email` |
+| `POST /api/emaillog` | `email?title&status=COMPLETED&completed[GE/LE]` → `POST email/{id}` (připojit synchronizovaný), jinak `PUT email` |
 | `POST /api/sendlog` | (odeslání e-mailu) číslo OP → `businessCase?code`, jinak `person`/`company` lookup → `PUT email`; připomínka → `PUT task` |
 
 ## Nasazení (GitHub Pages)

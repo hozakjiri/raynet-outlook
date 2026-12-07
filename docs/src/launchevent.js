@@ -482,6 +482,30 @@
     }
     const createBusinessCase = (bc) => put("/businessCase/", bc);
     const createEmailActivity = (a) => put("/email/", a);
+    function findSyncedEmail(subject, dateStr) {
+      return __async(this, null, function* () {
+        var _a, _b, _c, _d;
+        const title = String(subject || "").trim();
+        const m = String(dateStr || "").match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+        if (!title || !m) return null;
+        const at = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+        const fmt = (t) => new Date(t).toISOString().slice(0, 16).replace("T", " ");
+        const rows = yield list("/email/", {
+          title,
+          status: "COMPLETED",
+          "completed[GE]": fmt(at - 3 * 864e5),
+          "completed[LE]": fmt(at + 3 * 864e5),
+          limit: 20
+        });
+        const when = (e) => {
+          const x = String(e.completed || e.scheduledFrom || "").match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+          return x ? Date.UTC(+x[1], +x[2] - 1, +x[3], +x[4], +x[5]) : Infinity;
+        };
+        const best = rows.filter((e) => String(e.title || "").trim() === title && e.status === "COMPLETED").sort((a, b) => Math.abs(when(a) - at) - Math.abs(when(b) - at))[0];
+        return best ? { id: best.id, businessCase: (_b = (_a = best.businessCase) == null ? void 0 : _a.id) != null ? _b : null, company: (_d = (_c = best.company) == null ? void 0 : _c.id) != null ? _d : null } : null;
+      });
+    }
+    const linkEmail = (id, data) => call("POST", `/email/${id}/`, { json: clean(data) });
     function attachFile(_0, _1, _2) {
       return __async(this, arguments, function* (entityName, entityId, { fileName, contentType, buffer }) {
         var _a;
@@ -634,6 +658,8 @@
       addPersonToCompany,
       createBusinessCase,
       createEmailActivity,
+      findSyncedEmail,
+      linkEmail,
       attachFile,
       listBusinessCases,
       getBusinessCase,
@@ -946,7 +972,7 @@ Content-Type: ${contentType || "application/octet-stream"}\r
   }
   var REPLY_HEADER = /^\s*\*?(Od|From|Da|Von|De|Fra|Från)\s*:\s*\*?\s*\S/i;
   var SEPARATOR = "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500";
-  function emailActivityText({ text, html }, max = 3e4) {
+  function emailActivityText({ text, html }, max = 3e4, { latestOnly = false } = {}) {
     let t = String(text != null ? text : "").trim() ? String(text) : htmlToText(html);
     t = t.replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ").replace(/[ \t]+\n/g, "\n").replace(/^_{10,}$/gm, "").replace(/^-{3,}\s*(Original Message|Původní zpráva|Messaggio originale|Ursprüngliche Nachricht)\s*-{3,}$/gim, "");
     const lines = t.split("\n");
@@ -959,6 +985,12 @@ Content-Type: ${contentType || "application/octet-stream"}\r
       out.push(line.replace(/^\s*\*(\w[^*]{0,30}:)\*/, "$1"));
     });
     t = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (latestOnly) {
+      const parts = t.split("\n\n" + SEPARATOR + "\n");
+      const top = parts[0].trim();
+      t = top.replace(/\s+/g, "").length >= 40 || parts.length === 1 ? top : (top + "\n\n" + SEPARATOR + "\n" + parts[1]).trim();
+      if (parts.length > (t === top ? 1 : 2)) t += "\n\n(star\u0161\xED zpr\xE1vy z vl\xE1kna jsou v Outlooku)";
+    }
     return t.length > max ? t.slice(0, max) + "\n\n\u2026 (zkr\xE1ceno \u2013 cel\xFD e-mail je v Outlooku)" : t;
   }
 
@@ -1123,9 +1155,24 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     });
   }
   function logEmail(_0, _1, _2) {
-    return __async(this, arguments, function* (rn, { ownerId, companyId, personId, businessCaseId, subject, body, html, date }, warnings) {
+    return __async(this, arguments, function* (rn, { ownerId, companyId, personId, businessCaseId, subject, body, html, date }, warnings, { trySynced = true } = {}) {
+      if (trySynced) {
+        try {
+          const synced = yield rn.findSyncedEmail(subject, date);
+          if (synced) {
+            if (businessCaseId && synced.businessCase && synced.businessCase !== businessCaseId)
+              warnings.push("E-mail byl v Raynetu p\u0159ipojen\xFD k jin\xE9mu OP \u2013 te\u010F je p\u0159ipojen\xFD k vybran\xE9mu.");
+            yield rn.linkEmail(synced.id, {
+              company: companyId || void 0,
+              businessCase: businessCaseId || void 0
+            });
+            return { id: synced.id, linked: true };
+          }
+        } catch (e) {
+        }
+      }
       try {
-        return yield rn.createEmailActivity({
+        const id = yield rn.createEmailActivity({
           title: txt(subject || "(bez p\u0159edm\u011Btu)", 255),
           priority: "DEFAULT",
           owner: ownerId,
@@ -1134,11 +1181,12 @@ Content-Type: ${contentType || "application/octet-stream"}\r
           businessCase: businessCaseId || void 0,
           scheduledFrom: date || void 0,
           scheduledTill: date || void 0,
-          // e-mail v Raynetu (přes API) HTML nezobrazuje → čistý text s řádky
-          description: emailActivityText({ text: body, html }) || void 0
+          description: emailActivityText({ text: body, html }, 8e3, { latestOnly: true }) || void 0
         });
+        return id ? { id, linked: false } : null;
       } catch (e) {
         warnings.push("E-mailovou aktivitu se nepoda\u0159ilo vytvo\u0159it: " + e.message);
+        return null;
       }
     });
   }
@@ -1262,12 +1310,14 @@ Content-Type: ${contentType || "application/octet-stream"}\r
       id = yield rn.createBusinessCase(bcData);
     }
     const warnings = [];
-    yield attachEml(rn, "businessCase", id, b.eml, warnings);
-    const filesAttached = yield attachFiles(rn, "businessCase", id, b.files, warnings);
-    if (b.createEmailActivity)
-      yield logEmail(rn, { ownerId, companyId, personId, businessCaseId: id, subject: b.emailSubject || b.name, body: b.emailBody || b.description, html: b.emailHtml, date: b.emailDate }, warnings);
+    const mail = b.createEmailActivity ? yield logEmail(rn, { ownerId, companyId, personId, businessCaseId: id, subject: b.emailSubject || b.name, body: b.emailBody || b.description, html: b.emailHtml, date: b.emailDate }, warnings) : null;
+    let filesAttached = 0;
+    if (!(mail == null ? void 0 : mail.linked)) {
+      yield attachEml(rn, "businessCase", id, b.eml, warnings);
+      filesAttached = yield attachFiles(rn, "businessCase", id, b.files, warnings);
+    }
     const code = yield bcCode(rn, id);
-    return json(201, __spreadProps(__spreadValues({ id, code, name: b.name.trim(), url: rn.businessCaseUrl(id), filesAttached }, report), { warnings }));
+    return json(201, __spreadProps(__spreadValues({ id, code, name: b.name.trim(), url: rn.businessCaseUrl(id), filesAttached, emailLinked: mail ? mail.linked : void 0 }, report), { warnings }));
   }));
   var attach = handler((_0) => __async(void 0, [_0], function* ({ request, rn }) {
     const b = yield request.json();
@@ -1275,10 +1325,12 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     if (!bcId) throw new InputError("Vyberte obchodn\xED p\u0159\xEDpad");
     const ownerId = yield requireOwner(rn);
     const warnings = [];
-    yield attachEml(rn, "businessCase", bcId, b.eml, warnings);
-    const filesAttached = yield attachFiles(rn, "businessCase", bcId, b.files, warnings);
-    if (b.createEmailActivity)
-      yield logEmail(rn, { ownerId, companyId: num(b.companyId), personId: num(b.personId), businessCaseId: bcId, subject: b.emailSubject, body: b.emailBody, html: b.emailHtml, date: b.emailDate }, warnings);
+    const mail = b.createEmailActivity ? yield logEmail(rn, { ownerId, companyId: num(b.companyId), personId: num(b.personId), businessCaseId: bcId, subject: b.emailSubject, body: b.emailBody, html: b.emailHtml, date: b.emailDate }, warnings) : null;
+    let filesAttached = 0;
+    if (!(mail == null ? void 0 : mail.linked)) {
+      yield attachEml(rn, "businessCase", bcId, b.eml, warnings);
+      filesAttached = yield attachFiles(rn, "businessCase", bcId, b.files, warnings);
+    }
     if (b.phaseId) {
       try {
         yield rn.setBusinessCasePhase(bcId, b.phaseId);
@@ -1287,7 +1339,7 @@ Content-Type: ${contentType || "application/octet-stream"}\r
       }
     }
     const detail = yield rn.getBusinessCase(bcId).catch(() => null);
-    return json(200, { id: bcId, code: (detail == null ? void 0 : detail.code) || null, name: (detail == null ? void 0 : detail.name) || null, url: rn.businessCaseUrl(bcId), filesAttached, warnings });
+    return json(200, { id: bcId, code: (detail == null ? void 0 : detail.code) || null, name: (detail == null ? void 0 : detail.name) || null, url: rn.businessCaseUrl(bcId), filesAttached, emailLinked: mail ? mail.linked : void 0, warnings });
   }));
   var task = handler((_0) => __async(void 0, [_0], function* ({ request, context, rn }) {
     var _a;
@@ -1411,14 +1463,18 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     const { companyId, personId, report } = yield resolveParties(rn, b, context);
     if (!companyId && !personId && !b.businessCaseId) throw new InputError("Vyberte firmu, osobu nebo OP, ke kter\xE9mu e-mail pat\u0159\xED");
     const warnings = [];
-    const id = yield logEmail(rn, { ownerId, companyId, personId, businessCaseId: num(b.businessCaseId), subject: b.emailSubject, body: b.emailBody, html: b.emailHtml, date: b.emailDate }, warnings);
-    if (!id) throw new InputError(warnings.join(" "));
-    if (b.businessCaseId) yield attachEml(rn, "businessCase", num(b.businessCaseId), b.eml, warnings);
-    const filesAttached = b.businessCaseId ? yield attachFiles(rn, "businessCase", num(b.businessCaseId), b.files, warnings) : yield attachFiles(rn, "email", id, b.files, warnings);
-    return json(201, __spreadProps(__spreadValues({ id, url: rn.url("Email", id), filesAttached }, report), { warnings }));
+    const mail = yield logEmail(rn, { ownerId, companyId, personId, businessCaseId: num(b.businessCaseId), subject: b.emailSubject, body: b.emailBody, html: b.emailHtml, date: b.emailDate }, warnings, { trySynced: !b.compose });
+    if (!mail) throw new InputError(warnings.join(" "));
+    const id = mail.id;
+    let filesAttached = 0;
+    if (!mail.linked) {
+      if (b.businessCaseId) yield attachEml(rn, "businessCase", num(b.businessCaseId), b.eml, warnings);
+      filesAttached = b.businessCaseId ? yield attachFiles(rn, "businessCase", num(b.businessCaseId), b.files, warnings) : yield attachFiles(rn, "email", id, b.files, warnings);
+    }
+    return json(201, __spreadProps(__spreadValues({ id, url: rn.url("Email", id), filesAttached, emailLinked: mail.linked }, report), { warnings }));
   }));
   var sendlog = handler((_0) => __async(void 0, [_0], function* ({ request, context, rn }) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f, _g;
     const b = yield request.json();
     const ownerId = yield requireOwner(rn);
     const warnings = [];
@@ -1435,13 +1491,13 @@ Content-Type: ${contentType || "application/octet-stream"}\r
       const { companyId, personId, report } = yield resolveParties(rn, explicit, context);
       const bcId = num(explicit.businessCaseId);
       if (!companyId && !personId && !bcId) return json(200, { logged: false, reason: "bez c\xEDle" });
-      const id = yield logEmail(rn, __spreadValues({ ownerId, companyId, personId, businessCaseId: bcId }, mail), warnings);
+      const id = (_c = yield logEmail(rn, __spreadValues({ ownerId, companyId, personId, businessCaseId: bcId }, mail), warnings, { trySynced: false })) == null ? void 0 : _c.id;
       const filesAttached = id ? bcId ? yield attachFiles(rn, "businessCase", bcId, b.files, warnings) : yield attachFiles(rn, "email", id, b.files, warnings) : 0;
       const followUp = followUpDays ? yield createFollowUp(rn, { ownerId, companyId, personId, businessCaseId: bcId, subject: b.emailSubject, days: followUpDays, now: b.emailDate }, warnings) : null;
       return json(id ? 201 : 200, __spreadProps(__spreadValues({ logged: !!id, id, mode: "explicit", businessCaseId: bcId || null, followUp, filesAttached }, report), { warnings }));
     }
     if (b.auto && codeBc) {
-      const id = yield logEmail(rn, __spreadValues({ ownerId, companyId: (_c = codeBc.company) == null ? void 0 : _c.id, businessCaseId: codeBc.id }, mail), warnings);
+      const id = (_e = yield logEmail(rn, __spreadValues({ ownerId, companyId: (_d = codeBc.company) == null ? void 0 : _d.id, businessCaseId: codeBc.id }, mail), warnings, { trySynced: false })) == null ? void 0 : _e.id;
       const filesAttached = id ? yield attachFiles(rn, "businessCase", codeBc.id, b.files, warnings) : 0;
       return json(id ? 201 : 200, { logged: !!id, id, mode: "auto-op", businessCaseId: codeBc.id, code, filesAttached, warnings });
     }
@@ -1451,9 +1507,9 @@ Content-Type: ${contentType || "application/octet-stream"}\r
       if (!email) continue;
       const personP = rn.findPersonByEmail(email);
       const [person, companies2] = yield Promise.all([personP, rn.findCompaniesForEmail(email, personP)]);
-      const companyId = ((_d = person == null ? void 0 : person.company) == null ? void 0 : _d.id) || (companies2.length === 1 ? companies2[0].id : null);
+      const companyId = ((_f = person == null ? void 0 : person.company) == null ? void 0 : _f.id) || (companies2.length === 1 ? companies2[0].id : null);
       if (!person && !companyId) continue;
-      const id = yield logEmail(rn, __spreadValues({ ownerId, companyId, personId: person == null ? void 0 : person.id }, mail), warnings);
+      const id = (_g = yield logEmail(rn, __spreadValues({ ownerId, companyId, personId: person == null ? void 0 : person.id }, mail), warnings, { trySynced: false })) == null ? void 0 : _g.id;
       const filesAttached = id ? yield attachFiles(rn, "email", id, b.files, warnings) : 0;
       return json(id ? 201 : 200, { logged: !!id, id, mode: "auto", recipient: email, companyId, personId: (person == null ? void 0 : person.id) || null, filesAttached, warnings });
     }
