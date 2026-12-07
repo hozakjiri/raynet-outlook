@@ -224,26 +224,26 @@
         <div><label for="tResolver">Řešitel</label><select id="tResolver"></select></div>
       </div>
       <div id="tResolverHint" class="hint" hidden>Úkol se v Raynetu objeví řešiteli – s textem e-mailu a vybranými přílohami. E-mail mu nemusíte přeposílat.</div>
-      <div class="grid">
-        <div><label for="tDeadline">Termín *</label><input id="tDeadline" type="datetime-local" /></div>
-        <div><label for="tPriority">Priorita</label>
-          <select id="tPriority"><option value="MINOR">Nízká</option><option value="DEFAULT" selected>Normální</option><option value="CRITICAL">Vysoká</option></select></div>
-      </div>
+      <label for="tFrom">Naplánováno</label>
+      <input id="tFrom" type="datetime-local" />
       <div class="quick">
         <button type="button" class="chip" data-days="0">Dnes</button>
         <button type="button" class="chip" data-days="1">Zítra</button>
         <button type="button" class="chip" data-days="3">Za 3 dny</button>
         <button type="button" class="chip" data-days="7">Za týden</button>
+        <button type="button" class="chip" id="tNoPlan">Nenaplánovat</button>
       </div>
-      <label class="check"><input id="tSchedule" type="checkbox" /> Naplánovat v kalendáři</label>
-      <div id="tScheduleBox" class="grid" hidden>
-        <div><label for="tFrom">Od</label><input id="tFrom" type="datetime-local" /></div>
-        <div><label for="tTill">Do</label><input id="tTill" type="datetime-local" /></div>
-      </div>
+      <div class="hint">Kdy na úkolu budete pracovat – objeví se v kalendáři Raynetu (prázdné = nenaplánováno).</div>
+      <label for="tDeadline">Deadline *</label>
+      <input id="tDeadline" type="datetime-local" />
+      <div class="hint">Do kdy musí být hotovo – podle něj chodí upozornění a úkol se ukáže „Po termínu“.</div>
       <div class="grid">
+        <div><label for="tPriority">Priorita</label>
+          <select id="tPriority"><option value="MINOR">Nízká</option><option value="DEFAULT" selected>Normální</option><option value="CRITICAL">Vysoká</option></select></div>
         <div><label for="tCategory">Kategorie</label><select id="tCategory"><option value="">—</option></select></div>
-        <div><label for="tBc">Obchodní případ</label><select id="tBc" class="bc-select"></select></div>
       </div>
+      <label for="tBc">Obchodní případ</label>
+      <select id="tBc" class="bc-select"></select>
       <label for="tDesc">Zadání</label>
       <textarea id="tDesc" rows="4"></textarea>
       <label class="check read-only-mail" id="tMailWrap"><input id="tMail" type="checkbox" checked /> Vložit do zadání celý e-mail (formátovaný)</label>

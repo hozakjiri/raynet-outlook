@@ -28,7 +28,7 @@ Doplněk pro Outlook (nový Outlook, Outlook na webu i klasický Outlook pro Win
 |---|---|---|
 | Čtení e-mailu | **Nový OP** | Založí obchodní případ (předmět, **typ obchodu** – Projekt / Prodej / Servis / Série, stav podle typu, hodnota, termín, popis z e-mailu), přiloží .eml a založí e-mailovou aktivitu. Naposledy použitý typ se příště předvybere |
 | | **K OP** | Přidá e-mail k existujícímu OP (příloha .eml, e-mailová aktivita), volitelně **změní stav OP** (nabízí jen stavy typu daného OP) |
-| | **Úkol** | Jako v Raynetu: Předmět, **Zadavatel ⇄ Řešitel** (kolegové z Raynetu, tlačítko pro prohození), Termín (rychlé volby Dnes / Zítra / Za 3 dny / Za týden), Priorita, **Naplánovat v kalendáři** od–do, **Kategorie**, Obchodní případ, Zadání (volitelně celý formátovaný e-mail + přílohy), **Štítky**, **Soukromý úkol**, **Hotovo** s Řešením |
+| | **Úkol** | Jako v Raynetu: Předmět, **Zadavatel ⇄ Řešitel** (kolegové z Raynetu, tlačítko pro prohození), **Naplánováno** (kdy na úkolu pracovat, rychlé volby Dnes / Zítra / Za 3 dny / Za týden / Nenaplánovat), **Deadline** (do kdy musí být hotovo), Priorita, **Kategorie**, Obchodní případ, Zadání (volitelně celý formátovaný e-mail + přílohy), **Štítky**, **Soukromý úkol**, **Hotovo** s Řešením |
 | | **Schůzka** | Schůzka nebo telefonát v Raynetu; schůzku zároveň **otevře v kalendáři Outlooku** s pozvánkou kontaktu |
 | Psaní e-mailu | **Zalogovat** | Uloží psaný e-mail jako e-mailovou aktivitu k firmě, osobě a OP |
 | | Úkol, Schůzka | jako výše |

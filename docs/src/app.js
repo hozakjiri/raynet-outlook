@@ -86,12 +86,16 @@ Office.onReady((info) => {
   $("aRefresh").addEventListener("click", loadAgenda);
   document.querySelectorAll('input[name="aRange"]').forEach((r) => r.addEventListener("change", loadAgenda));
   document.querySelectorAll('input[name="mKind"]').forEach((r) => r.addEventListener("change", onKindChange));
-  document.querySelectorAll("#vTask .chip").forEach((b) =>
+  // rychlé volby: naplánovat na den v 8:00, deadline týž den v 16:00 (jako v Raynetu)
+  document.querySelectorAll("#vTask .chip[data-days]").forEach((b) =>
     b.addEventListener("click", () => {
-      $("tDeadline").value = RN.toLocalInput(daysFromNow(Number(b.dataset.days), 9));
-      if ($("tSchedule").checked) syncSchedule(true);
+      const days = Number(b.dataset.days);
+      $("tFrom").value = RN.toLocalInput(daysFromNow(days, 8));
+      const dl = RN.fromLocalInput($("tDeadline").value);
+      if (!dl || dl < RN.fromLocalInput($("tFrom").value)) $("tDeadline").value = RN.toLocalInput(daysFromNow(days, 16));
     }),
   );
+  $("tNoPlan").addEventListener("click", () => ($("tFrom").value = ""));
   $("tOwner").addEventListener("change", onResolverChange);
   $("tSwap").addEventListener("click", () => {
     const o = $("tOwner").value;
@@ -99,14 +103,10 @@ Office.onReady((info) => {
     $("tResolver").value = o;
     onResolverChange();
   });
-  $("tSchedule").addEventListener("change", () => {
-    $("tScheduleBox").hidden = !$("tSchedule").checked;
-    if ($("tSchedule").checked) syncSchedule(!$("tFrom").value);
-  });
   $("tFrom").addEventListener("change", () => {
     const f = RN.fromLocalInput($("tFrom").value);
-    const t = RN.fromLocalInput($("tTill").value);
-    if (f && (!t || t <= f)) $("tTill").value = RN.toLocalInput(new Date(f.getTime() + 60 * 60 * 1000));
+    const dl = RN.fromLocalInput($("tDeadline").value);
+    if (f && (!dl || dl < f)) $("tDeadline").value = RN.toLocalInput(new Date(f.getFullYear(), f.getMonth(), f.getDate(), Math.max(16, f.getHours() + 1), 0));
   });
   $("tDone").addEventListener("change", () => ($("tSolutionBox").hidden = !$("tDone").checked));
 
@@ -894,19 +894,17 @@ function submitTask(ev) {
   run(ev.target, async () => {
     if (!$("tTitle").value.trim()) throw new Error("Vyplňte název úkolu.");
     const deadline = RN.fromLocalInput($("tDeadline").value);
-    if (!deadline) throw new Error("Vyplňte termín.");
+    if (!deadline) throw new Error("Vyplňte deadline.");
     const warnings = [];
     const includeEmail = S.info.mode === "read" && $("tMail").checked;
     const from = S.info.people.find((p) => p.role === "odesílatel");
+    // Naplánováno (nepovinné) – v kalendáři Raynetu jako hodinový blok
     let scheduledFrom = null,
       scheduledTill = null;
-    if ($("tSchedule").checked) {
-      const f = RN.fromLocalInput($("tFrom").value);
-      const t = RN.fromLocalInput($("tTill").value);
-      if (!f) throw new Error("Vyplňte, od kdy je úkol naplánovaný v kalendáři.");
-      if (t && t < f) throw new Error("Konec naplánování je dřív než začátek.");
-      scheduledFrom = RN.toRaynet(f);
-      scheduledTill = RN.toRaynet(t || new Date(f.getTime() + 60 * 60 * 1000));
+    const plan = RN.fromLocalInput($("tFrom").value);
+    if (plan) {
+      scheduledFrom = RN.toRaynet(plan);
+      scheduledTill = RN.toRaynet(new Date(plan.getTime() + 60 * 60 * 1000));
     }
     const res = await RN.api("POST", "/task", {
       ...ctxPayload(),
@@ -1296,7 +1294,8 @@ function resetTaskForm() {
   const i = S.info;
   const subj = RN.cleanSubject(i.subject);
   $("tTitle").value = i.mode === "read" ? `Vyřídit: ${subj}` : subj;
-  $("tDeadline").value = RN.toLocalInput(daysFromNow(1, 9));
+  $("tFrom").value = RN.toLocalInput(daysFromNow(1, 8)); // Naplánováno: zítra 8:00
+  $("tDeadline").value = RN.toLocalInput(daysFromNow(1, 16)); // Deadline: zítra 16:00
   $("tPriority").value = "DEFAULT";
   $("tCategory").value = "";
   $("tOwner").value = $("tResolver").value = String(S.config?.ownerId ?? "");
@@ -1306,9 +1305,6 @@ function resetTaskForm() {
   $("tMail").checked = i.mode === "read";
   fillTaskPeople();
   fillTaskCategories();
-  $("tSchedule").checked = false;
-  $("tScheduleBox").hidden = true;
-  $("tFrom").value = $("tTill").value = "";
   $("tTags").value = "";
   $("tPersonal").checked = $("tDone").checked = false;
   $("tSolution").value = "";
@@ -1338,14 +1334,6 @@ function fillTaskCategories() {
   for (const c of S.config?.categories || []) sel.add(new Option(c.name, c.id));
   sel.value = [...sel.options].some((o) => o.value === prev) ? prev : "";
   sel.closest("div").hidden = !(S.config?.categories || []).length;
-}
-
-/** Naplánování v kalendáři: podle termínu (hodina před termínem až termín). */
-function syncSchedule(force) {
-  const d = RN.fromLocalInput($("tDeadline").value);
-  if (!d || !force) return;
-  $("tFrom").value = RN.toLocalInput(new Date(d.getTime() - 60 * 60 * 1000));
-  $("tTill").value = RN.toLocalInput(d);
 }
 
 async function loadUsers() {
