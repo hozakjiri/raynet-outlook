@@ -1559,7 +1559,7 @@ Content-Type: ${contentType || "application/octet-stream"}\r
 
   // lib/launchevent.src.js
   var SETTINGS_KEY = "raynet";
-  var TIMEOUT_MS = 2e4;
+  var TIMEOUT_MS = 3500;
   var log = { log() {
   }, warn() {
   }, error() {
@@ -1570,29 +1570,12 @@ Content-Type: ${contentType || "application/octet-stream"}\r
     prop.getAsync((r) => resolve(ok(r) ? r.value : null));
   });
   var bodyAs = (item, type) => new Promise((resolve) => item.body.getAsync(type, (r) => resolve(ok(r) ? r.value || "" : "")));
-  var MAX_SEND_FILES = 10 * 1024 * 1024;
-  function attachmentFiles(item) {
-    return __async(this, null, function* () {
-      if (typeof item.getAttachmentsAsync !== "function" || typeof item.getAttachmentContentAsync !== "function") return [];
-      const list = yield new Promise((resolve) => item.getAttachmentsAsync((r) => resolve(ok(r) ? r.value || [] : [])));
-      const out = [];
-      let total = 0;
-      for (const a of list) {
-        if (String(a.attachmentType || "file").toLowerCase() !== "file" || a.isInline) continue;
-        if ((total += a.size || 0) > MAX_SEND_FILES) break;
-        const c = yield new Promise((resolve) => item.getAttachmentContentAsync(a.id, (r) => resolve(ok(r) ? r.value : null)));
-        if (c && c.format === "base64") out.push({ name: a.name, contentType: a.contentType, base64: c.content });
-      }
-      return out;
-    });
-  }
   var customProps = (item) => new Promise((resolve) => item.loadCustomPropertiesAsync((r) => resolve(ok(r) ? r.value : null)));
   var pad = (n) => String(n).padStart(2, "0");
   var raynetNow = () => {
     const d = /* @__PURE__ */ new Date();
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
-  var withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
   function credentialHeaders(s) {
     const h = {};
     if (s.token) {
@@ -1634,7 +1617,7 @@ Content-Type: ${contentType || "application/octet-stream"}\r
       const myDomain = me.split("@")[1];
       const recipients = [...to || [], ...cc || [], ...bcc || []].map((r) => ({ email: String(r && r.emailAddress || "").toLowerCase(), name: r && r.displayName || "" })).filter((r) => r.email && r.email !== me && r.email.split("@")[1] !== myDomain);
       if (!explicit && !recipients.length) return null;
-      const files = yield attachmentFiles(item).catch(() => []);
+      const files = [];
       const request = {
         headers: new Headers(credentialHeaders(settings)),
         query: new URLSearchParams(),
@@ -1651,7 +1634,7 @@ Content-Type: ${contentType || "application/octet-stream"}\r
           };
         })
       };
-      return withTimeout(sendlog(request, log), TIMEOUT_MS);
+      return sendlog(request, log);
     });
   }
   function onMessageSendHandler(event) {
@@ -1661,6 +1644,7 @@ Content-Type: ${contentType || "application/octet-stream"}\r
       done = true;
       event.completed({ allowEvent: true });
     };
+    setTimeout(finish, TIMEOUT_MS);
     try {
       logOnSend().then(finish, finish);
     } catch (e) {
